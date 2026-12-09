@@ -84,6 +84,7 @@ Viewport::Viewport(QWidget* parent) : QOpenGLWidget(parent), orientation_(isoOri
 Viewport::~Viewport() {
     makeCurrent();
     releaseGpu();
+    releaseRefGpu();
     releasePlateGpu();
     pickFbo_.reset();
     doneCurrent();
@@ -109,6 +110,7 @@ void Viewport::initializeGL() {
     bgVao_.create();
 
     if (pendingUpload_) uploadModel();
+    if (refPendingUpload_) uploadRef();
 }
 
 void Viewport::releaseGpu() {
@@ -116,6 +118,68 @@ void Viewport::releaseGpu() {
     if (edgeVao_.isCreated()) edgeVao_.destroy();
     if (edgeVbo_.isCreated()) edgeVbo_.destroy();
     edgeVertexCount_ = 0;
+}
+
+void Viewport::releaseRefGpu() {
+    refGpu_.clear();
+    if (refEdgeVao_.isCreated()) refEdgeVao_.destroy();
+    if (refEdgeVbo_.isCreated()) refEdgeVbo_.destroy();
+    refEdgeCount_ = 0;
+}
+
+void Viewport::setBackgroundModel(std::shared_ptr<Model> model) {
+    refModel_ = std::move(model);
+    if (refModel_) {
+        const QVector3D mn(refModel_->boundsMin[0], refModel_->boundsMin[1], refModel_->boundsMin[2]);
+        const QVector3D mx(refModel_->boundsMax[0], refModel_->boundsMax[1], refModel_->boundsMax[2]);
+        refCenter_ = (mn + mx) * 0.5f;
+        refRadius_ = std::max((mx - mn).length() * 0.5f, 1e-6f);
+    }
+    refPendingUpload_ = true;
+    wheelValid_ = false;
+    if (isValid()) {
+        makeCurrent();
+        uploadRef();
+        doneCurrent();
+    }
+    update();
+}
+
+void Viewport::setBackgroundOpacity(float opacity) {
+    refOpacity_ = std::clamp(opacity, 0.05f, 1.f);
+    update();
+}
+
+void Viewport::setBackgroundVisible(bool on) {
+    refVisible_ = on;
+    wheelValid_ = false;
+    update();
+}
+
+void Viewport::sceneSphere(QVector3D& centre, float& radius) const {
+    if (!refShown()) {
+        centre = center_;
+        radius = radius_;
+        return;
+    }
+    if (!model_) {
+        centre = refCenter_;
+        radius = refRadius_;
+        return;
+    }
+    // The smallest sphere around both spheres.
+    const QVector3D d = refCenter_ - center_;
+    const float dist = d.length();
+    if (dist + refRadius_ <= radius_) {
+        centre = center_;
+        radius = radius_;
+    } else if (dist + radius_ <= refRadius_) {
+        centre = refCenter_;
+        radius = refRadius_;
+    } else {
+        radius = (dist + radius_ + refRadius_) * 0.5f;
+        centre = center_ + d * ((radius - radius_) / std::max(dist, 1e-9f));
+    }
 }
 
 void Viewport::setEdgesVisible(bool v) {
@@ -182,7 +246,9 @@ void Viewport::makeAllSolid() {
     update();
 }
 
-void Viewport::setModel(std::shared_ptr<Model> model, bool keepView) {
+void Viewport::setModel(std::shared_ptr<Model> model, bool keepView, bool keepCamera) {
+    // Another file opened with the arrow keys keeps the camera too, once a model was shown (the first one is fitted).
+    const bool keepCam = keepView || (keepCamera && model_ != nullptr);
     // A reload of the same file keeps the hidden and transparent parts, found again by their names (the parts may come in
     // another order, and parts can be added or removed). Any other model shows everything.
     std::map<std::string, std::vector<std::pair<char, char>>> byName;  // name -> states, in the old order
@@ -222,13 +288,13 @@ void Viewport::setModel(std::shared_ptr<Model> model, bool keepView) {
     emit partSelected(selected_);
     pendingUpload_ = true;
     rebuildPlates();  // also sets the centre and radius used by "Fit"
-    if (!keepView) orientation_ = isoOrientation();
+    if (!keepCam) orientation_ = isoOrientation();
     if (isValid()) {
         makeCurrent();
         uploadModel();
         doneCurrent();
     }
-    if (keepView) update();
+    if (keepCam) update();
     else fitToView();
 }
 
@@ -474,9 +540,18 @@ void Viewport::drawPlates(const QMatrix4x4& mvp) {
 void Viewport::uploadModel() {
     pendingUpload_ = false;
     releaseGpu();
-    if (!model_) return;
+    if (model_) uploadMesh(*model_, gpu_, edgeVao_, edgeVbo_, edgeVertexCount_);
+}
 
-    for (const MeshBatch& mb : model_->batches) {
+void Viewport::uploadRef() {
+    refPendingUpload_ = false;
+    releaseRefGpu();
+    if (refModel_) uploadMesh(*refModel_, refGpu_, refEdgeVao_, refEdgeVbo_, refEdgeCount_);
+}
+
+void Viewport::uploadMesh(const Model& m, std::vector<std::unique_ptr<GpuBatch>>& batches, QOpenGLVertexArrayObject& edgeVao,
+                          QOpenGLBuffer& edgeVbo, int& edgeCount) {
+    for (const MeshBatch& mb : m.batches) {
         auto g = std::make_unique<GpuBatch>();
         g->color = QVector3D(mb.color[0], mb.color[1], mb.color[2]);
         g->indexCount = int(mb.indices.size());
@@ -495,20 +570,19 @@ void Viewport::uploadModel() {
         glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float),
                               reinterpret_cast<void*>(3 * sizeof(float)));
         g->vao.release();
-        gpu_.push_back(std::move(g));
+        batches.push_back(std::move(g));
     }
 
-    if (!model_->edges.empty()) {
-        edgeVao_.create();
-        edgeVao_.bind();
-        edgeVbo_.create();
-        edgeVbo_.bind();
-        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(model_->edges.size() * sizeof(float)), model_->edges.data(),
-                     GL_STATIC_DRAW);
+    if (!m.edges.empty()) {
+        edgeVao.create();
+        edgeVao.bind();
+        edgeVbo.create();
+        edgeVbo.bind();
+        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(m.edges.size() * sizeof(float)), m.edges.data(), GL_STATIC_DRAW);
         glEnableVertexAttribArray(0);
         glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), nullptr);
-        edgeVao_.release();
-        edgeVertexCount_ = int(model_->edges.size() / 3);
+        edgeVao.release();
+        edgeCount = int(m.edges.size() / 3);
     }
 }
 
@@ -526,16 +600,19 @@ QMatrix4x4 Viewport::viewMatrix() const {
 }
 
 void Viewport::clipPlanes(float& nearP, float& farP) const {
+    QVector3D centre;
+    float radius;
+    sceneSphere(centre, radius);  // the background part must not be cut off either
     if (!perspective_) {
         // Orthographic: depth of the model centre along the view axis; the near plane may sit behind the eye.
-        const float depth = QVector3D::dotProduct(center_ - eyePosition(), -cameraAxis(2));
-        nearP = depth - radius_ * 1.5f;
-        farP = depth + radius_ * 1.5f;
+        const float depth = QVector3D::dotProduct(centre - eyePosition(), -cameraAxis(2));
+        nearP = depth - radius * 1.5f;
+        farP = depth + radius * 1.5f;
         return;
     }
-    const float eyeToCenter = (eyePosition() - center_).length();
-    farP = eyeToCenter + radius_ * 1.5f;
-    nearP = std::max(farP * 1e-4f, eyeToCenter - radius_ * 1.5f);
+    const float eyeToCenter = (eyePosition() - centre).length();
+    farP = eyeToCenter + radius * 1.5f;
+    nearP = std::max(farP * 1e-4f, eyeToCenter - radius * 1.5f);
 }
 
 QMatrix4x4 Viewport::projMatrix() const {
@@ -562,8 +639,10 @@ void Viewport::setPerspectiveEnabled(bool on) {
 
 void Viewport::fitToView() {
     wheelValid_ = false;
-    target_ = center_;
-    distance_ = radius_ / std::sin(qDegreesToRadians(kFov * 0.5f)) * 1.05f;
+    // Fits the open model; only when no model is open, the background part.
+    const bool refOnly = !model_ && refShown();
+    target_ = refOnly ? refCenter_ : center_;
+    distance_ = (refOnly ? refRadius_ : radius_) / std::sin(qDegreesToRadians(kFov * 0.5f)) * 1.05f;
     emit orientationChanged(orientation_);
     update();
 }
@@ -614,6 +693,22 @@ void Viewport::drawMeshes(const QMatrix4x4& mvp, const QMatrix4x4& view, bool tr
     meshProg_.release();
 }
 
+void Viewport::drawRefMeshes(const QMatrix4x4& mvp, const QMatrix4x4& view, float alpha) {
+    if (refGpu_.empty()) return;
+    meshProg_.bind();
+    meshProg_.setUniformValue("uMvp", mvp);
+    meshProg_.setUniformValue("uNormalMat", view.normalMatrix());
+    meshProg_.setUniformValue("uAlpha", alpha);
+    for (auto& g : refGpu_) {
+        meshProg_.setUniformValue("uColor", g->color);
+        g->vao.bind();
+        glDrawElements(GL_TRIANGLES, g->indexCount, GL_UNSIGNED_INT, nullptr);
+        g->vao.release();
+    }
+    meshProg_.setUniformValue("uAlpha", 1.f);
+    meshProg_.release();
+}
+
 void Viewport::drawEdges(EdgeSet set) {
     edgeVao_.bind();
     if ((hiddenCount_ == 0 && set == EdgeSet::All) || !model_) {
@@ -634,6 +729,7 @@ void Viewport::paintGL() { renderScene(); }
 
 void Viewport::renderScene() {
     if (pendingUpload_) uploadModel();
+    if (refPendingUpload_) uploadRef();
     if (platesDirty_) uploadPlates();
 
     const QVector3D top = dark_ ? QVector3D(0.17f, 0.19f, 0.23f) : QVector3D(0.96f, 0.97f, 0.99f);
@@ -658,7 +754,9 @@ void Viewport::renderScene() {
 
     // Line-only models (a 2D DXF drawing) have no triangles but must still be drawn.
     const bool linesOnly = gpu_.empty();
-    if (linesOnly && edgeVertexCount_ == 0) return;
+    const bool ref = refShown() && (!refGpu_.empty() || refEdgeCount_ > 0);
+    const bool refSolid = ref && refOpacity_ >= 0.995f;  // fully opaque: drawn like a normal part
+    if (linesOnly && edgeVertexCount_ == 0 && !ref) return;
 
     const QMatrix4x4 view = viewMatrix();
     const QMatrix4x4 mvp = projMatrix() * view;
@@ -666,6 +764,7 @@ void Viewport::renderScene() {
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(1.f, 1.f);
     drawMeshes(mvp, view);
+    if (refSolid) drawRefMeshes(mvp, view, 1.f);
     // The selected part is highlighted, also when it is transparent (selected with a right click); hidden parts are not.
     if (selected_ >= 0 && model_ && size_t(selected_) < model_->parts.size() &&
         !(size_t(selected_) < hidden_.size() && hidden_[size_t(selected_)] == 1)) {
@@ -693,6 +792,42 @@ void Viewport::renderScene() {
     if (!linesOnly && model_)
         for (const Part& p : model_->parts)
             if (p.ranges.empty() && p.edgeCount > 0) freeLines = true;
+    // Draws lines once, or for the bigger snapshot picture several times, each shifted by one pixel: the core OpenGL
+    // profile used here does not allow lines wider than one pixel (glLineWidth).
+    auto thickLines = [&](auto&& draw) {
+        if (exportEdgeWidth_ <= 1) {
+            lineProg_.setUniformValue("uMvp", mvp);
+            draw();
+            return;
+        }
+        const int w = exportEdgeWidth_;
+        for (int dy = 0; dy < w; ++dy) {
+            for (int dx = 0; dx < w; ++dx) {
+                QMatrix4x4 shift;
+                shift.translate(2.f * (dx - (w - 1) * 0.5f) / float(exportSize_.width()),
+                                2.f * (dy - (w - 1) * 0.5f) / float(exportSize_.height()));
+                lineProg_.setUniformValue("uMvp", shift * mvp);
+                draw();
+            }
+        }
+    };
+    // The background part's edges (a part without surfaces shows its lines even with edges off).
+    auto drawRefEdges = [&](float alpha) {
+        if (refEdgeCount_ == 0 || (!showEdges_ && !refGpu_.empty())) return;
+        lineProg_.bind();
+        const QVector3D edgeColor = dark_ ? QVector3D(0.02f, 0.02f, 0.03f) : QVector3D(0.08f, 0.08f, 0.10f);
+        const QVector3D lineColor = dark_ && !transparentExport_ ? QVector3D(0.86f, 0.89f, 0.95f) : QVector3D(0.10f, 0.12f, 0.16f);
+        lineProg_.setUniformValue("uColor", refGpu_.empty() ? lineColor : edgeColor);
+        lineProg_.setUniformValue("uAlpha", alpha);
+        thickLines([&] {
+            refEdgeVao_.bind();
+            glDrawArrays(GL_LINES, 0, refEdgeCount_);
+            refEdgeVao_.release();
+        });
+        lineProg_.setUniformValue("uAlpha", 1.f);
+        lineProg_.release();
+    };
+    if (refSolid) drawRefEdges(1.f);
     if ((showEdges_ || linesOnly || freeLines) && edgeVertexCount_ > 0) {
         lineProg_.bind();
         // Edges are dark outlines on the surfaces; drawing lines have no surfaces, so they take the contrasting colour.
@@ -701,23 +836,7 @@ void Viewport::renderScene() {
         const QVector3D edgeColor = dark_ ? QVector3D(0.02f, 0.02f, 0.03f) : QVector3D(0.08f, 0.08f, 0.10f);
         auto drawSet = [&](EdgeSet set, const QVector3D& color) {
             lineProg_.setUniformValue("uColor", color);
-            if (exportEdgeWidth_ <= 1) {
-                lineProg_.setUniformValue("uMvp", mvp);
-                drawEdges(set);
-                return;
-            }
-            // Thick edges for the bigger snapshot picture. The core OpenGL profile used here does not allow lines wider
-            // than one pixel (glLineWidth), so the edges are drawn several times, each shifted by one pixel.
-            const int w = exportEdgeWidth_;
-            for (int dy = 0; dy < w; ++dy) {
-                for (int dx = 0; dx < w; ++dx) {
-                    QMatrix4x4 shift;
-                    shift.translate(2.f * (dx - (w - 1) * 0.5f) / float(exportSize_.width()),
-                                    2.f * (dy - (w - 1) * 0.5f) / float(exportSize_.height()));
-                    lineProg_.setUniformValue("uMvp", shift * mvp);
-                    drawEdges(set);
-                }
-            }
+            thickLines([&] { drawEdges(set); });
         };
         if (linesOnly) {
             drawSet(EdgeSet::All, lineColor);
@@ -728,6 +847,18 @@ void Viewport::renderScene() {
             drawSet(EdgeSet::All, edgeColor);
         }
         lineProg_.release();
+    }
+
+    // A see-through background part: blended over what is behind it without hiding it (no depth writes), so the open
+    // model stays visible inside and behind it.
+    if (ref && !refSolid) {
+        glEnable(GL_BLEND);
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+        drawRefMeshes(mvp, view, refOpacity_);
+        drawRefEdges(std::min(1.f, refOpacity_ * 1.5f));
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
     }
 
     // Transparent parts last: they blend over what is behind them without hiding it (no depth writes).
@@ -754,7 +885,9 @@ QVector3D Viewport::unproject(const QPoint& pos, float ndcZ) const {
 }
 
 bool Viewport::pickPoint(const QPoint& pos, QVector3D& world, int* part, bool includeTransparent) {
-    if (gpu_.empty()) return false;
+    // The background part is never picked as a part, but its surface counts for orbiting and zooming (part == nullptr).
+    const bool refDepth = refShown() && !refGpu_.empty();
+    if (gpu_.empty() && !(refDepth && !part)) return false;
     if (part) *part = -1;
     makeCurrent();
     const qreal dpr = devicePixelRatioF();
@@ -795,12 +928,22 @@ bool Viewport::pickPoint(const QPoint& pos, QVector3D& world, int* part, bool in
                 g.vao.release();
             }
         }
+        // An opaque background part hides the parts behind it from clicks (it is drawn with "no part", 0).
+        if (refDepth && refOpacity_ >= 0.995f) {
+            lineProg_.setUniformValue("uColor", QVector3D(0.f, 0.f, 0.f));
+            for (auto& g : refGpu_) {
+                g->vao.bind();
+                glDrawElements(GL_TRIANGLES, g->indexCount, GL_UNSIGNED_INT, nullptr);
+                g->vao.release();
+            }
+        }
         lineProg_.release();
         unsigned char rgba[4] = {0, 0, 0, 0};
         glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
         id = rgba[0] | (rgba[1] << 8) | (rgba[2] << 16);
     } else {
         drawMeshes(mvp, view);
+        if (refDepth) drawRefMeshes(mvp, view, 1.f);
     }
     float depth = 1.f;
     glReadPixels(x, y, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);
@@ -864,7 +1007,10 @@ void Viewport::rotateAbout(const QVector3D& p, const QQuaternion& r) {
 }
 
 void Viewport::scaleAbout(const QVector3D& p, float factor) {
-    const float newDist = std::clamp(distance_ * factor, radius_ * 1e-3f, radius_ * 1e3f);
+    QVector3D centre;
+    float radius;
+    sceneSphere(centre, radius);
+    const float newDist = std::clamp(distance_ * factor, radius * 1e-3f, radius * 1e3f);
     const float f = newDist / distance_;
     target_ = p + (target_ - p) * f;
     distance_ = newDist;
@@ -887,6 +1033,7 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
     if (matches(controls_.pan, e)) mode = Drag::Pan;
     else if (matches(controls_.orbit, e)) mode = Drag::Orbit;
     else if (matches(controls_.zoom, e)) mode = Drag::Zoom;
+    else if (matches(controls_.roll, e)) mode = Drag::Roll;
     else return;
     dragButton_ = e->button();
     beginDrag(mode, e->pos());
@@ -897,7 +1044,7 @@ void Viewport::beginDrag(Drag mode, const QPoint& pos) {
     drag_ = mode;
     last_ = pos;
     QVector3D hit;
-    const bool found = drag_ != Drag::Zoom && pickPoint(pos, hit);
+    const bool found = drag_ != Drag::Zoom && drag_ != Drag::Roll && pickPoint(pos, hit);
     if (drag_ == Drag::Orbit) {
         pivot_ = found ? hit : center_;
     } else if (drag_ == Drag::Pan) {
@@ -917,14 +1064,30 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
         if (fits(controls_.pan)) wanted = Drag::Pan;
         else if (fits(controls_.orbit)) wanted = Drag::Orbit;
         else if (fits(controls_.zoom)) wanted = Drag::Zoom;
+        else if (fits(controls_.roll)) wanted = Drag::Roll;
         if (wanted != Drag::None && wanted != drag_) {
             beginDrag(wanted, e->pos());
             return;  // the next move continues in the new mode, without a jump
         }
     }
+    const QPoint prev = last_;
     const QPoint d = e->pos() - last_;
     last_ = e->pos();
     switch (drag_) {
+    case Drag::Roll: {
+        // Turns the view around the line of sight through the middle of the view, like turning a dial: the angle the
+        // cursor moved around the centre of the view is the angle the picture turns, in the same direction.
+        const QPointF c(width() * 0.5, height() * 0.5);
+        const QPointF a = QPointF(prev) - c, b = QPointF(e->pos()) - c;
+        if (std::hypot(a.x(), a.y()) < 8.0 || std::hypot(b.x(), b.y()) < 8.0) return;  // too close to the centre
+        // Screen y points down, so this angle grows clockwise on the screen.
+        float deg = float(qRadiansToDegrees(std::atan2(b.y(), b.x()) - std::atan2(a.y(), a.x())));
+        if (deg > 180.f) deg -= 360.f;
+        if (deg < -180.f) deg += 360.f;
+        // The camera turns the opposite way to the picture; turning about the target keeps the middle of the view fixed.
+        rotateAbout(target_, QQuaternion::fromAxisAndAngle(cameraAxis(2), deg));
+        break;
+    }
     case Drag::Orbit: {
         const float k = 0.4f;
         const QQuaternion r = QQuaternion::fromAxisAndAngle(cameraAxis(1), -d.x() * k) *

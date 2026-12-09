@@ -655,6 +655,82 @@ const Entry kTable[] = {
      "V tomto súbore DXF sa nenašla žiadna zobraziteľná geometria."},
     {"Unsupported entities:", "Entidades não suportadas:", "Nicht unterstützte Elemente:", "Entidades no compatibles:",
      "Nepodporované entity:"},
+    // ---- Rotate view, keep the camera when browsing, background part
+    {"Rotate view (roll)", "Rodar a vista (rolar)", "Ansicht drehen (rollen)", "Girar la vista (rodar)", "Otočiť pohľad (natočenie)"},
+    {"Use as Background Part", "Usar como peça de fundo", "Als Hintergrundteil verwenden", "Usar como pieza de fondo",
+     "Použiť ako diel v pozadí"},
+    {"Background Part", "Peça de fundo", "Hintergrundteil", "Pieza de fondo", "Diel v pozadí"},
+    {"The background part was not found: %1", "A peça de fundo não foi encontrada: %1", "Das Hintergrundteil wurde nicht gefunden: %1",
+     "No se encontró la pieza de fondo: %1", "Diel v pozadí sa nenašiel: %1"},
+    {"Could not load the background part %1: %2", "Não foi possível carregar a peça de fundo %1: %2",
+     "Das Hintergrundteil %1 konnte nicht geladen werden: %2", "No se pudo cargar la pieza de fondo %1: %2",
+     "Diel v pozadí %1 sa nepodarilo načítať: %2"},
+    {"Background part: %1 (B shows / hides it)", "Peça de fundo: %1 (B mostra / oculta)", "Hintergrundteil: %1 (B blendet es ein / aus)",
+     "Pieza de fondo: %1 (B la muestra / oculta)", "Diel v pozadí: %1 (B ho zobrazí / skryje)"},
+    {"Background part %1 is hidden (press B to show it)", "A peça de fundo %1 está oculta (prima B para a mostrar)",
+     "Das Hintergrundteil %1 ist ausgeblendet (B drücken, um es einzublenden)",
+     "La pieza de fondo %1 está oculta (pulsa B para mostrarla)", "Diel v pozadí %1 je skrytý (stlačte B na zobrazenie)"},
+    {"No background part is set. Choose one in Settings > Background Part.",
+     "Não há peça de fundo definida. Escolha uma em Definições > Peça de fundo.",
+     "Kein Hintergrundteil festgelegt. Wählen Sie eines unter Einstellungen > Hintergrundteil.",
+     "No hay pieza de fondo. Elige una en Configuración > Pieza de fondo.",
+     "Nie je nastavený žiadny diel v pozadí. Vyberte ho v Nastavenia > Diel v pozadí."},
+    {"Background part shown", "Peça de fundo visível", "Hintergrundteil eingeblendet", "Pieza de fondo visible", "Diel v pozadí zobrazený"},
+    {"Background part hidden", "Peça de fundo oculta", "Hintergrundteil ausgeblendet", "Pieza de fondo oculta", "Diel v pozadí skrytý"},
+    {"Keep the camera angle when the arrow keys open another file",
+     "Manter o ângulo da câmara quando as teclas de seta abrem outro ficheiro",
+     "Kamerawinkel beibehalten, wenn die Pfeiltasten eine andere Datei öffnen",
+     "Mantener el ángulo de la cámara cuando las flechas abren otro archivo",
+     "Ponechať uhol kamery, keď šípky otvoria iný súbor"},
+    {"Keep view", "Manter a vista", "Ansicht beibehalten", "Mantener la vista", "Ponechať pohľad"},
+    {"The next or previous file is shown from the same angle and zoom as the one before, so different versions of the same part "
+     "can be compared. Turn this off to fit every file to the view instead.",
+     "O ficheiro seguinte ou anterior é mostrado com o mesmo ângulo e zoom do anterior, para comparar versões da mesma peça. "
+     "Desligue para ajustar cada ficheiro à vista.",
+     "Die nächste oder vorherige Datei wird aus demselben Winkel und mit demselben Zoom gezeigt, sodass sich Versionen desselben "
+     "Teils vergleichen lassen. Ausschalten, um jede Datei in die Ansicht einzupassen.",
+     "El archivo siguiente o anterior se muestra con el mismo ángulo y zoom que el anterior, para comparar versiones de la misma "
+     "pieza. Desactívalo para encuadrar cada archivo.",
+     "Ďalší alebo predchádzajúci súbor sa zobrazí z rovnakého uhla a s rovnakým priblížením, takže sa dajú porovnať verzie "
+     "toho istého dielu. Vypnite, ak chcete každý súbor prispôsobiť zobrazeniu."},
+    {"No background part", "Sem peça de fundo", "Kein Hintergrundteil", "Sin pieza de fondo", "Žiadny diel v pozadí"},
+    {"Browse...", "Procurar...", "Durchsuchen...", "Examinar...", "Prehľadávať..."},
+    {"Remove", "Remover", "Entfernen", "Quitar", "Odstrániť"},
+    {"Choose Background Part", "Escolher peça de fundo", "Hintergrundteil wählen", "Elegir pieza de fondo", "Vybrať diel v pozadí"},
+    {"File", "Ficheiro", "Datei", "Archivo", "Súbor"},
+    {"A model that is always shown together with the file you open, for example the part that the open part mounts to. It "
+     "stays when you open other files, so you can see how different versions of a part fit to it. It is drawn where its own "
+     "file puts it and cannot be clicked. You can also choose \"Use as Background Part\" in the menu of the file name at the top.",
+     "Um modelo mostrado sempre junto com o ficheiro aberto, por exemplo a peça onde a peça aberta é montada. Mantém-se ao abrir "
+     "outros ficheiros, para ver como diferentes versões de uma peça encaixam nele. É desenhado na posição do seu ficheiro e não "
+     "pode ser clicado. Também pode escolher \"Usar como peça de fundo\" no menu do nome do ficheiro, em cima.",
+     "Ein Modell, das immer zusammen mit der geöffneten Datei angezeigt wird, zum Beispiel das Teil, an das das geöffnete Teil "
+     "montiert wird. Es bleibt beim Öffnen anderer Dateien, so sieht man, wie verschiedene Versionen eines Teils daran passen. Es "
+     "wird dort gezeichnet, wo seine Datei es hinlegt, und kann nicht angeklickt werden. Auch über \"Als Hintergrundteil "
+     "verwenden\" im Menü des Dateinamens oben wählbar.",
+     "Un modelo que se muestra siempre junto con el archivo abierto, por ejemplo la pieza a la que se monta la pieza abierta. Se "
+     "mantiene al abrir otros archivos, para ver cómo encajan en él distintas versiones de una pieza. Se dibuja donde lo sitúa su "
+     "archivo y no se puede pulsar. También puedes elegir \"Usar como pieza de fondo\" en el menú del nombre del archivo, arriba.",
+     "Model, ktorý sa vždy zobrazuje spolu s otvoreným súborom, napríklad diel, na ktorý sa otvorený diel montuje. Zostáva aj po "
+     "otvorení iných súborov, takže vidno, ako k nemu sedia rôzne verzie dielu. Kreslí sa tam, kam ho umiestňuje jeho súbor, a "
+     "nedá sa naň kliknúť. Dá sa vybrať aj cez \"Použiť ako diel v pozadí\" v ponuke názvu súboru hore."},
+    {"Opacity", "Opacidade", "Deckkraft", "Opacidad", "Nepriehľadnosť"},
+    {"How solid the background part looks. Below 100 % it is see-through, so the open model stays visible inside and behind it.",
+     "Quão sólida a peça de fundo parece. Abaixo de 100 % é transparente, e o modelo aberto continua visível dentro e atrás dela.",
+     "Wie massiv das Hintergrundteil aussieht. Unter 100 % ist es durchsichtig, sodass das geöffnete Modell darin und dahinter "
+     "sichtbar bleibt.",
+     "Lo sólida que se ve la pieza de fondo. Por debajo del 100 % es transparente, y el modelo abierto sigue visible dentro y "
+     "detrás de ella.",
+     "Ako plný je diel v pozadí. Pod 100 % je priehľadný, takže otvorený model zostáva viditeľný v ňom aj za ním."},
+    {"Show the background part", "Mostrar a peça de fundo", "Hintergrundteil anzeigen", "Mostrar la pieza de fondo",
+     "Zobraziť diel v pozadí"},
+    {"Show", "Mostrar", "Anzeigen", "Mostrar", "Zobraziť"},
+    {"The B key shows and hides the background part at any time.", "A tecla B mostra e oculta a peça de fundo a qualquer momento.",
+     "Die Taste B blendet das Hintergrundteil jederzeit ein und aus.", "La tecla B muestra y oculta la pieza de fondo en cualquier momento.",
+     "Kláves B kedykoľvek zobrazí alebo skryje diel v pozadí."},
+    {"Show / hide background part", "Mostrar / ocultar a peça de fundo", "Hintergrundteil ein / aus", "Mostrar / ocultar la pieza de fondo",
+     "Zobraziť / skryť diel v pozadí"},
+    {"Background part set", "Peça de fundo definida", "Hintergrundteil festgelegt", "Pieza de fondo definida", "Diel v pozadí nastavený"},
 };
 
 const std::unordered_map<std::string_view, const Entry*>& index() {

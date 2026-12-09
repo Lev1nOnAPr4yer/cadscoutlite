@@ -11,6 +11,7 @@ class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QSlider;
 class QTableWidget;
 class QVBoxLayout;
 
@@ -22,6 +23,10 @@ public:
     int meshQuality() const;  // 0 fast, 1 balanced, 2 high
     bool browseWithArrows() const;  // Lite only
     bool autoReload() const;  // Lite only
+    bool keepCameraWhenBrowsing() const;  // the arrow keys keep the camera angle
+    QString backgroundPath() const;       // background part file, empty = none
+    int backgroundOpacity() const;        // percent, 5..100
+    bool backgroundVisible() const;
     bool useInches() const;   // Lite only
     int languageSetting() const;  // Lite only: 0 = like Windows, 1..5 = English, Português, Deutsch, Español, Slovenčina
     bool cacheEnabled() const;
@@ -50,6 +55,7 @@ private:
     void buildMeshItems(int category, int quality);
     void buildPlateItems(int category, const PlateSettings& plate);
     void buildCacheItems(int category);
+    void buildBackgroundItems(int category);
     void refresh();
     void apply(const Controls& c);
     void accept() override;
@@ -63,11 +69,16 @@ private:
     QStringList categoryNames_;
 
     QTableWidget* controlsTable_ = nullptr;
-    QComboBox* button_[3];
-    QComboBox* modifier_[3];
+    static constexpr int kBindings = 4;  // orbit, pan, zoom, roll
+    QComboBox* button_[kBindings];
+    QComboBox* modifier_[kBindings];
     QCheckBox* invert_;
     QCheckBox* arrows_ = nullptr;  // Lite: Left/Right arrow keys open the previous/next file
     QCheckBox* reload_ = nullptr;  // Lite: reload the file when it changes on disk
+    QCheckBox* keepCamera_ = nullptr;  // the arrow keys keep the camera angle
+    QLineEdit* refPath_ = nullptr;     // background part file
+    QSlider* refOpacity_ = nullptr;
+    QCheckBox* refVisible_ = nullptr;
     QComboBox* units_ = nullptr;   // Lite: sizes in millimetres or inches
     QComboBox* language_ = nullptr;  // Lite: interface language
     QComboBox* quality_;

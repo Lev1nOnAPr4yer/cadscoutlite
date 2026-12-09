@@ -16,6 +16,7 @@
 #include <cstring>
 #include <type_traits>
 #include <iterator>
+#include <mutex>
 #include <vector>
 
 #ifndef NOMINMAX
@@ -280,6 +281,9 @@ std::shared_ptr<Model> load(const QString& path, int quality) {
 
 void store(const QString& path, int quality, const Model& model, int limitMb, double minSeconds) {
     if (model.loadSeconds < minSeconds) return;
+    // The open file and the background part are loaded on different threads: one save at a time (same temp file names).
+    static std::mutex saving;
+    const std::lock_guard<std::mutex> lock(saving);
     const QString dir = folder();
     const QString file = dir + "/" + entryName(path, quality);
     // Own name per program window (process), so two windows saving at once never write into the same file.

@@ -38,6 +38,7 @@
 #include <QWindow>
 #include <algorithm>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 
 #include "AboutDialog.h"
@@ -116,6 +117,18 @@ protected:
 
 const QString kCancelled = QStringLiteral("\x01" "cancelled");  // error text of a load stopped with Cancel
 
+// The open file and the background part are read one after the other, never at the same time: the CAD readers keep some
+// settings in shared (global) places. Waiting stops when the load is cancelled.
+std::mutex g_readMutex;
+std::unique_lock<std::mutex> lockReading(const LoadProgress& progress) {
+    std::unique_lock<std::mutex> lock(g_readMutex, std::defer_lock);
+    while (!lock.try_lock()) {
+        if (progress.cancel.load()) throw LoadCancelled();
+        QThread::msleep(20);
+    }
+    return lock;
+}
+
 // Thin rounded progress bar. A value below 0 shows a moving piece instead (a step without a percentage).
 class ProgressStrip : public QWidget {
 public:
@@ -153,22 +166,17 @@ private:
 
 MainWindow::MainWindow() {
     setWindowFlag(Qt::FramelessWindowHint);
-#ifdef CADSCOUT_LITE
     setWindowTitle("CADscout Lite");
-#else
-    setWindowTitle(QString());  // empty: Qt shows just the application display name, "CADscout Full"
-#endif
     resize(1100, 750);
-#ifdef CADSCOUT_LITE
     restoreGeometry(QSettings().value("window/geometry").toByteArray());
     arrowKeys_ = QSettings().value("browse/arrowKeys", true).toBool();
     autoReload_ = QSettings().value("browse/autoReload", true).toBool();
+    keepCameraBrowse_ = QSettings().value("browse/keepCamera", true).toBool();
     inches_ = QSettings().value("display/inches", false).toBool();
     reloadTimer_.setSingleShot(true);
     reloadTimer_.setInterval(800);
     connect(&reloadTimer_, &QTimer::timeout, this, &MainWindow::checkReload);
     connect(&watcher_, &QFileSystemWatcher::fileChanged, this, [this] { scheduleReload(); });
-#endif
     setAcceptDrops(true);
 
     auto splitter = new QSplitter(Qt::Horizontal);
@@ -232,11 +240,7 @@ MainWindow::MainWindow() {
         return b;
     };
 
-#ifdef CADSCOUT_LITE
     openBtn_ = makeButton(tx("Open"), "folder-open", tx("Open File"));
-#else
-    openBtn_ = makeButton(tx("Open"), "folder-open", tx("Open a 3D model (Ctrl+O)"));
-#endif
     treeBtn_ = new QToolButton(viewport_);
     treeBtn_->setCheckable(true);
     treeBtn_->setChecked(true);
@@ -250,22 +254,12 @@ MainWindow::MainWindow() {
         "border-bottom-right-radius:8px;background:palette(window);}"
         "QToolButton:hover{background:palette(midlight);}");
     auto* fitBtn = makeButton(tx("Fit"), "arrows-maximize", tx("Fit to view (F)"));
-#ifdef CADSCOUT_LITE
     auto* edgesBtn = makeButton(tx("Edges"), "cube", tx("Show Edges"), true);
-#else
-    auto* edgesBtn = makeButton(tx("Edges"), "cube", tx("Show edges (E)"), true);
-#endif
     edgesBtn->setChecked(true);
     auto* settingsBtn = makeButton(tx("Settings"), "settings", tx("Settings"));
     auto* aboutBtn = makeButton(tx("About"), "info-circle", tx("About CADscout (F1)"));
-#ifdef CADSCOUT_LITE
-    auto* fullBtn = makeButton(tx("Open in Full"), "external-link", tx("Open Full Edition (coming soon)"));
-#endif
 
     connect(openBtn_, &QToolButton::clicked, this, &MainWindow::openDialog);
-#ifdef CADSCOUT_LITE
-    connect(fullBtn, &QToolButton::clicked, this, &MainWindow::openInFull);
-#endif
     connect(treeBtn_, &QToolButton::toggled, this, [this](bool open) {
         tree_->setVisible(open);
         refreshIcons();
@@ -290,56 +284,33 @@ MainWindow::MainWindow() {
     addShortcut(QKeySequence::Open, [this] { openDialog(); });
     addShortcut(Qt::Key_F1, [this] { openAbout(); });
     addShortcut(Qt::Key_Escape, [this] {
-#ifdef CADSCOUT_LITE
         if (loading_) cancelLoad();
-#endif
         if (popup_) popup_->hide();
         if (infoTab_ && infoTab_->isChecked()) infoTab_->setChecked(false);
     });
     addShortcut(Qt::Key_F, [this] { viewport_->fitToView(); });
-#ifdef CADSCOUT_LITE
     addShortcut(Qt::Key_Right, [this] { browseFolder(+1); });
     addShortcut(Qt::Key_Left, [this] { browseFolder(-1); });
     addShortcut(QKeySequence::Copy, [this] { copyImage(); });
     addShortcut(Qt::Key_F5, [this] { reloadFile(); });
     addShortcut(QKeySequence::New, [this] { newWindow(); });
-#endif
-#ifndef CADSCOUT_LITE
-    addShortcut(Qt::Key_E, [edgesBtn] { edgesBtn->toggle(); });
-    addShortcut(Qt::Key_H, [this] { viewport_->goHome(); });
-    addShortcut(Qt::Key_T, [this] {
-        if (treeBtn_->isEnabled()) treeBtn_->toggle();
-    });
-#endif
+    addShortcut(Qt::Key_B, [this] { toggleBackground(); });
 
     cube_ = new ViewCube(viewport_);
-#ifndef CADSCOUT_LITE  // Lite hides the cube, so it does not need to follow the camera
-    connect(viewport_, &Viewport::orientationChanged, cube_, &ViewCube::setOrientation);
-    connect(cube_, &ViewCube::viewRequested, viewport_, &Viewport::setViewDirection);
-#endif
     viewport_->goHome();
 
     homePanel_ = new Panel(viewport_);
     auto* homeRow = new QHBoxLayout(homePanel_);
     homeRow->setContentsMargins(6, 6, 6, 6);
     auto* homeBtn = new QToolButton(homePanel_);
-#ifndef CADSCOUT_LITE
-    homeBtn->setText(tx("Home"));
-    homeBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-#endif
     homeBtn->setIconSize(QSize(20, 20));
     setBtnIcon(homeBtn, "home");
-#ifdef CADSCOUT_LITE
     homeBtn->setToolTip(tx("Isometric View"));
-#else
-    homeBtn->setToolTip(tx("Isometric view, fit to screen (H)"));
-#endif
     homeBtn->setCursor(Qt::PointingHandCursor);
     homeBtn->setFocusPolicy(Qt::NoFocus);
     homeBtn->setStyleSheet(btnStyle);
     homeRow->addWidget(homeBtn);
     connect(homeBtn, &QToolButton::clicked, viewport_, &Viewport::goHome);
-#ifdef CADSCOUT_LITE
     tree_->hide();
     treeBtn_->hide();
     fitBtn->hide();
@@ -399,7 +370,6 @@ MainWindow::MainWindow() {
     connect(cancelBtn_, &QPushButton::clicked, this, &MainWindow::cancelLoad);
     progressTimer_.setInterval(100);
     connect(&progressTimer_, &QTimer::timeout, this, &MainWindow::updateLoadCard);
-#endif
 
     // Normal status bar along the bottom of the window (under the tree and the 3D view).
     status_ = new QLabel(central);
@@ -413,25 +383,12 @@ MainWindow::MainWindow() {
         if (!model_) return;
         const QString name = part >= 0 ? QString::fromStdString(model_->parts[size_t(part)].name) : QString();
         QString text = name.isEmpty() ? info_ : name + "  ·  " + info_;
-#ifdef CADSCOUT_LITE
         if (part >= 0) {  // a clicked part shows its own size, not the size of the whole model
             const QString size = partSizeText(size_t(part));
             text = (name.isEmpty() ? QString() : name + "  ·  ") + infoBase_ + (size.isEmpty() ? QString() : "  ·  " + size);
         }
-#endif
         setStatus(text);
 
-#ifndef CADSCOUT_LITE  // Lite has no tree
-        QSignalBlocker block(tree_);
-        QTreeWidgetItem* item = part >= 0 && size_t(part) < partItems_.size() ? partItems_[size_t(part)] : nullptr;
-        if (item) {
-            tree_->setCurrentItem(item);
-            tree_->scrollToItem(item);
-        } else {
-            tree_->clearSelection();
-            tree_->setCurrentItem(nullptr);
-        }
-#endif
     });
 
     // Click popups for Bambu/Orca files: a plate shows its name and print time, a part its object and filament colour.
@@ -470,11 +427,7 @@ MainWindow::MainWindow() {
                 html += QString("<span style=\"color:%1\">&#9632;</span> ").arg(c.name());
                 line += "  ·  " + c.name().toUpper();
             } else {
-#ifdef CADSCOUT_LITE
                 line += "  ·  " + tx("Color not set");
-#else
-                line += "  ·  " + tx("colour not set");
-#endif
             }
             html += line.toHtmlEscaped();
         }
@@ -483,11 +436,7 @@ MainWindow::MainWindow() {
     connect(viewport_, &Viewport::plateClicked, this, [this, showPopup](int plate, const QPoint& pos) {
         if (!model_ || plate < 0 || size_t(plate) >= model_->plates.size()) return;
         const PlateShape& pl = model_->plates[size_t(plate)];
-#ifdef CADSCOUT_LITE
         QString time = tx("Not available (file is not sliced)");
-#else
-        QString time = tx("not available (file is not sliced)");
-#endif
         if (pl.printSeconds >= 0) {
             const int total = int(pl.printSeconds + 0.5), h = total / 3600, m = (total % 3600) / 60;
             time = h > 0 ? QString("%1 h %2 m").arg(h).arg(m, 2, 10, QLatin1Char('0')) : QString("%1 m").arg(m);
@@ -557,15 +506,9 @@ MainWindow::MainWindow() {
     nameRow->addStretch(1);
     row->addWidget(nameBox_, 1);
     row->setContentsMargins(8, 0, 0, 0);
-#ifndef CADSCOUT_LITE
-    for (QToolButton* b : {openBtn_, fitBtn, edgesBtn, settingsBtn, aboutBtn}) row->setAlignment(b, Qt::AlignVCenter);
-#endif
-#ifdef CADSCOUT_LITE
-    // Icon-only buttons: Open on the left; Open in Full and Settings go right, before the window controls.
+    // Icon-only buttons: Open on the left; About and Settings go right, before the window controls.
     row->removeWidget(settingsBtn);
-    row->removeWidget(fullBtn);
     row->removeWidget(aboutBtn);
-    row->addWidget(fullBtn);
     row->addWidget(aboutBtn);
     row->addWidget(settingsBtn);
     // Small arrow right of Open: recent files.
@@ -594,22 +537,29 @@ MainWindow::MainWindow() {
         showBarMenu(nameArrow_->mapToGlobal(QPoint(0, nameArrow_->height())));
         clearStuckHover(nameArrow_);
     });
-    for (QToolButton* b : {openBtn_, fullBtn, aboutBtn, settingsBtn}) {
+    for (QToolButton* b : {openBtn_, aboutBtn, settingsBtn}) {
         b->setText(QString());
         b->setToolButtonStyle(Qt::ToolButtonIconOnly);
         b->setFixedSize(46, 46);
         row->setAlignment(b, Qt::AlignVCenter);
     }
-#endif
     buildWindowControls(row, btnStyle);
     layoutOverlays();
+
+    // Background part: its look now, the file once the window is up (a file given on the command line starts first).
+    viewport_->setBackgroundOpacity(float(std::clamp(QSettings().value("background/opacity", 40).toInt(), 5, 100)) / 100.f);
+    viewport_->setBackgroundVisible(QSettings().value("background/visible", true).toBool());
+    QTimer::singleShot(0, this, [this] { loadBackground(); });
 }
 
 MainWindow::~MainWindow() {
     // Pending onLoaded() events are discarded when this QObject is destroyed. A load still running is cancelled first, so
     // closing the window does not leave the program running in the background until the file is read.
     if (progress_) progress_->cancel = true;
+    if (refProgress_) refProgress_->cancel = true;
     if (loader_) loader_->wait();
+    for (const QPointer<QThread>& t : refLoaders_)
+        if (t) t->wait();
 }
 
 void MainWindow::setBtnIcon(QToolButton* b, const QString& name) {
@@ -624,11 +574,9 @@ void MainWindow::refreshIcons() {
     for (auto& [b, name] : iconButtons_) b->setIcon(tablerIcon(name, fg, Qt::white, 20, devicePixelRatioF()));
     if (treeBtn_) treeBtn_->setIcon(tablerIcon(treeBtn_->isChecked() ? "arrow-bar-left" : "arrow-bar-right", fg, fg, 18,
                                                devicePixelRatioF()));
-#ifdef CADSCOUT_LITE
     if (perspBtn_)
         perspBtn_->setIcon(tablerIcon(perspBtn_->isChecked() ? "perspective" : "perspective-off", fg, fg, 20,
                                       devicePixelRatioF()));
-#endif
     updateWindowControls();
     updateBrand();
     if (infoPanel_) infoPanel_->refresh();  // its colours follow the theme
@@ -638,9 +586,7 @@ void MainWindow::updateBrand() {
     if (!brandLabel_) return;
     const QString blue = dark_ ? "#2f9bff" : "#0a7ae0";
     QString html = QString("CAD<span style=\"color:%1\">scout</span>").arg(blue);
-#ifdef CADSCOUT_LITE
     html += QString(" <span style=\"font-weight:400;color:%1\">Lite</span>").arg(dark_ ? "#b8b8b8" : "#666666");
-#endif
     brandLabel_->setText(html);
 }
 
@@ -654,24 +600,6 @@ void MainWindow::showTree() {
     if (treeBtn_->isEnabled()) treeBtn_->setChecked(true);
 }
 
-#ifndef CADSCOUT_LITE
-void MainWindow::updateTreeAvailability() {
-    const bool single = model_ && model_->singleObject;
-    if (single) {
-        if (treeBtn_->isEnabled()) treeWasOpen_ = treeBtn_->isChecked();
-        treeBtn_->setChecked(false);  // hides the tree
-        treeBtn_->setEnabled(false);
-        treeBtn_->setCursor(Qt::ArrowCursor);
-        treeBtn_->setToolTip(tx("This format (%1) has only one object, so there is no assembly tree.")
-                                 .arg(QString::fromStdString(model_->formatName)));
-    } else if (!treeBtn_->isEnabled()) {
-        treeBtn_->setEnabled(true);
-        treeBtn_->setCursor(Qt::PointingHandCursor);
-        treeBtn_->setToolTip(tx("Show/hide assembly tree (T)"));
-        treeBtn_->setChecked(treeWasOpen_);
-    }
-}
-#endif
 
 
 void MainWindow::buildTree() {
@@ -701,22 +629,16 @@ void MainWindow::layoutOverlays() {
     cube_->move(w - cube_->width() - 10, h - cube_->height() - 10);
     cube_->raise();
     homePanel_->adjustSize();
-#ifdef CADSCOUT_LITE
     // The open info panel covers the right side of the view: the corner buttons and the loading card move left of it.
     const int panelW = infoPanel_ && infoPanel_->isVisible() ? std::clamp(w - 60, 220, 400) : 0;
     homePanel_->move(std::max(10, w - panelW - homePanel_->width() - 10), h - homePanel_->height() - 10);
-#else
-    homePanel_->move(cube_->x() - homePanel_->width() - 6, h - homePanel_->height() - 14);
-#endif
     homePanel_->raise();
 
-#ifdef CADSCOUT_LITE
     if (loadCard_) {
         loadCard_->adjustSize();
         loadCard_->move(std::max(0, (w - panelW - loadCard_->width()) / 2), h - loadCard_->height() - 28);
         loadCard_->raise();
     }
-#endif
 
     if (infoPanel_ && infoTab_) {  // the panel covers the right side of the view; its tab sits on its left edge
         const int panelW = std::clamp(w - 60, 220, 400);
@@ -739,12 +661,10 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* e) {
         closeHover_ = e->type() == QEvent::Enter;
         updateWindowControls();
     } else if (obj == toolbar_) {
-#ifdef CADSCOUT_LITE
         if (e->type() == QEvent::ContextMenu) {  // right-click on the empty part of the bar
             showBarMenu(static_cast<QContextMenuEvent*>(e)->globalPos());
             return true;
         }
-#endif
         // The empty part of the toolbar acts as the title bar.
         auto* m = static_cast<QMouseEvent*>(e);
         switch (e->type()) {
@@ -772,7 +692,7 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* e) {
 }
 
 void MainWindow::buildWindowControls(QHBoxLayout* row, const QString& btnStyle) {
-    // Same look and size as the Open / Open in Full / Settings buttons.
+    // Same look and size as the Open / About / Settings buttons.
     auto make = [&](const QString& tip) {
         auto* b = new QToolButton(toolbar_);
         b->setToolTip(tip);
@@ -875,14 +795,9 @@ void MainWindow::openDialog() {
 QString MainWindow::askForModel() {
     QSettings s;
     const QString dir = s.value("lastDir").toString();
-#ifdef CADSCOUT_LITE
     const QString zipPattern = " *.zip";  // Lite opens models inside zip files
     const QString zipFilter = tx("ZIP Files") + " (*.zip);;";
     const QString title = tx("Open 3D Model"), models = tx("3D Models"), all = tx("All Files");
-#else
-    const QString zipPattern, zipFilter;
-    const QString title = tx("Open 3D model"), models = tx("3D models"), all = tx("All files");
-#endif
     const QString path = QFileDialog::getOpenFileName(
         this, title, dir,
         models + " (" + modelFilterPatterns() + zipPattern + ");;"
@@ -901,6 +816,8 @@ void MainWindow::openSettings() {
     SettingsDialog dlg(viewport_->controls(), QSettings().value("mesh/quality", 1).toInt(), viewport_->plateSettings(),
                        this);
     if (dlg.exec() == QDialog::Accepted) {
+        const int oldQuality = QSettings().value("mesh/quality", 1).toInt();
+        const QString oldBackground = QSettings().value("background/path").toString();
         const Controls c = dlg.controls();
         c.save();
         viewport_->setControls(c);
@@ -908,11 +825,19 @@ void MainWindow::openSettings() {
         ModelCache::setEnabled(dlg.cacheEnabled());
         ModelCache::setLimitMegabytes(dlg.cacheLimitMegabytes());
         ModelCache::setMinLoadSeconds(dlg.cacheMinSeconds());
-#ifdef CADSCOUT_LITE
         arrowKeys_ = dlg.browseWithArrows();
         QSettings().setValue("browse/arrowKeys", arrowKeys_);
         autoReload_ = dlg.autoReload();
         QSettings().setValue("browse/autoReload", autoReload_);
+        keepCameraBrowse_ = dlg.keepCameraWhenBrowsing();
+        QSettings().setValue("browse/keepCamera", keepCameraBrowse_);
+        QSettings().setValue("background/path", dlg.backgroundPath());
+        QSettings().setValue("background/opacity", dlg.backgroundOpacity());
+        QSettings().setValue("background/visible", dlg.backgroundVisible());
+        viewport_->setBackgroundOpacity(float(dlg.backgroundOpacity()) / 100.f);
+        viewport_->setBackgroundVisible(dlg.backgroundVisible());
+        if (dlg.backgroundPath() != oldBackground || (viewport_->hasBackground() && dlg.meshQuality() != oldQuality))
+            loadBackground();
         inches_ = dlg.useInches();
         QSettings().setValue("display/inches", inches_);
         const int language = dlg.languageSetting();
@@ -925,14 +850,12 @@ void MainWindow::openSettings() {
             updateOverallInfo();
             viewport_->selectPart(viewport_->selectedPart());  // a selected part shows its own name and size again
         }
-#endif
         const PlateSettings plate = dlg.plateSettings();
         plate.save();
         viewport_->setPlateSettings(plate);
     }
 }
 
-#ifdef CADSCOUT_LITE
 void MainWindow::closeEvent(QCloseEvent* e) {
     QSettings().setValue("window/geometry", saveGeometry());
     QMainWindow::closeEvent(e);
@@ -1055,6 +978,9 @@ void MainWindow::showBarMenu(const QPoint& globalPos) {
     });
     menu.addSeparator();
     add("camera", tx("Snapshot"), viewport_->hasModel(), [this] { copyImage(); });
+    // A model inside a zip is only an unpacked temporary copy, so it cannot be the background part.
+    add("layers-intersect", tx("Use as Background Part"), hasFile && zipEntry_.isEmpty() && viewport_->hasModel(),
+        [this] { useAsBackground(); });
     menu.addSeparator();
     add("app-window", tx("Open in New Window"), true, [this] { newWindow(); });
     menu.exec(globalPos);
@@ -1182,7 +1108,97 @@ void MainWindow::browseFolder(int step) {
         while (after < count && collator.compare(names[after], current.fileName()) < 0) ++after;
         target = step > 0 ? after % count : (after - 1 + count) % count;
     }
+    keepCameraNext_ = keepCameraBrowse_;  // compare versions of a part from the same angle
     openFile(current.dir().filePath(names[target]));
+}
+
+void MainWindow::loadBackground() {
+    const QString path = QSettings().value("background/path").toString();
+    if (refProgress_) refProgress_->cancel = true;  // an older load still running: its result is not wanted
+    refProgress_.reset();
+    const int id = ++refLoadId_;
+    if (path.isEmpty()) {
+        viewport_->setBackgroundModel(nullptr);
+        return;
+    }
+    if (!QFileInfo::exists(path)) {
+        viewport_->setBackgroundModel(nullptr);
+        setStatus(tx("The background part was not found: %1").arg(QDir::toNativeSeparators(path)));
+        return;
+    }
+    const auto quality = MeshQuality(std::clamp(QSettings().value("mesh/quality", 1).toInt(), 0, 2));
+    const bool useCache = ModelCache::enabled();
+    const int cacheLimit = ModelCache::limitMegabytes();
+    const double cacheMinSeconds = ModelCache::minLoadSeconds();
+    auto progress = std::make_shared<LoadProgress>();
+    refProgress_ = progress;
+    QThread* t = QThread::create([this, path, quality, useCache, cacheLimit, cacheMinSeconds, progress, id] {
+        std::shared_ptr<Model> model;
+        QString error;
+        bool fresh = false;
+        try {
+            const auto lock = lockReading(*progress);
+            if (useCache) model = ModelCache::load(path, int(quality));
+            if (!model) {
+                model = loadModelFile(path.toUtf8().toStdString(), quality, progress.get());
+                fresh = true;
+            }
+        } catch (const LoadCancelled&) {
+            return;  // replaced by a newer choice, or the window closes
+        } catch (const std::exception& e) {
+            error = QString::fromUtf8(e.what());
+        } catch (...) {
+            error = tx("Unknown error while reading the file.");
+        }
+        QMetaObject::invokeMethod(
+            this, [this, model, path, error, id] { onBackgroundLoaded(model, path, error, id); }, Qt::QueuedConnection);
+        if (useCache && fresh && model) {
+            try {
+                ModelCache::store(path, int(quality), *model, cacheLimit, cacheMinSeconds);
+            } catch (...) {
+            }
+        }
+    });
+    connect(t, &QThread::finished, t, &QObject::deleteLater);
+    refLoaders_.erase(std::remove_if(refLoaders_.begin(), refLoaders_.end(), [](const QPointer<QThread>& p) { return !p; }),
+                      refLoaders_.end());
+    refLoaders_.push_back(t);
+    t->start();
+}
+
+void MainWindow::onBackgroundLoaded(std::shared_ptr<Model> model, const QString& path, const QString& error, int id) {
+    if (id != refLoadId_) return;  // a newer background part was chosen meanwhile
+    refProgress_.reset();
+    const QString name = QFileInfo(path).fileName();
+    if (!model) {
+        viewport_->setBackgroundModel(nullptr);
+        setStatus(tx("Could not load the background part %1: %2").arg(name, error));
+        return;
+    }
+    viewport_->setBackgroundModel(model);
+    if (!viewport_->hasModel()) viewport_->fitToView();  // nothing else open: show the background part
+    if (!loading_)
+        flashStatus(viewport_->backgroundVisible() ? tx("Background part: %1 (B shows / hides it)").arg(name)
+                                                   : tx("Background part %1 is hidden (press B to show it)").arg(name));
+}
+
+void MainWindow::toggleBackground() {
+    if (QSettings().value("background/path").toString().isEmpty()) {
+        flashStatus(tx("No background part is set. Choose one in Settings > Background Part."));
+        return;
+    }
+    const bool on = !viewport_->backgroundVisible();
+    viewport_->setBackgroundVisible(on);
+    QSettings().setValue("background/visible", on);
+    flashStatus(on ? tx("Background part shown") : tx("Background part hidden"));
+}
+
+void MainWindow::useAsBackground() {
+    if (currentFile_.isEmpty() || !zipEntry_.isEmpty()) return;
+    QSettings().setValue("background/path", QFileInfo(currentFile_).absoluteFilePath());
+    QSettings().setValue("background/visible", true);
+    viewport_->setBackgroundVisible(true);
+    loadBackground();
 }
 
 void MainWindow::rememberRecent(const QString& path) {
@@ -1235,28 +1251,6 @@ void MainWindow::openRecent(const QString& path) {
     openFile(path);
 }
 
-void MainWindow::openInFull() {
-    const QString fullPath = QDir(QCoreApplication::applicationDirPath()).filePath("CADscoutFull.exe");
-    if (!QFileInfo::exists(fullPath)) {
-        QMessageBox::information(this, tx("CADscout Full is coming soon"),
-                                 tx("CADscout Full will be available soon. Once it is released, install it to open this "
-                                    "model in it."));
-        return;
-    }
-
-    // Full cannot read zip files: give it the copy unpacked when the model was opened (if it is still there; nothing is
-    // unpacked here, so the window never waits).
-    const QString file = zipEntry_.isEmpty() ? currentFile_ : sourceFile_;
-    const QStringList args = file.isEmpty() || !QFileInfo::exists(file) ? QStringList{} : QStringList{file};
-    if (!QProcess::startDetached(fullPath, args)) {
-        QMessageBox::warning(this, tx("Unable to open Full edition"), tx("The Full edition was found but could not be started."));
-        return;
-    }
-    close();
-}
-#endif
-
-#ifdef CADSCOUT_LITE
 QString MainWindow::chooseZipEntry(const QString& zipPath) {
     std::vector<std::string> exts;
     for (const QString& e : modelExtensions()) exts.push_back(e.toStdString());
@@ -1338,22 +1332,20 @@ QString unpackZipModel(const QString& zipPath, const QString& entry, int* skippe
     return written;
 }
 }  // namespace
-#endif
 
 QString MainWindow::shownName(const QString& path) const {
-#ifdef CADSCOUT_LITE
     if (path == currentFile_ && !zipEntry_.isEmpty())
         return QFileInfo(path).fileName() + "  ›  " + QFileInfo(zipEntry_).fileName();
-#endif
     return QFileInfo(path).fileName();
 }
 
 void MainWindow::openFile(const QString& path) {
+    const bool keepCamera = keepCameraNext_;  // opened with the arrow keys
+    keepCameraNext_ = false;
     if (loading_) {  // one file at a time: say so instead of ignoring the request
         setStatus(tx("Still loading %1 - please wait until it has finished.").arg(QFileInfo(currentFile_).fileName()));
         return;
     }
-#ifdef CADSCOUT_LITE
     // A zip: open a model inside it. A reload keeps the model chosen before; otherwise ask when there are several.
     QString entry;
     if (QFileInfo(path).suffix().compare("zip", Qt::CaseInsensitive) == 0) {
@@ -1383,16 +1375,14 @@ void MainWindow::openFile(const QString& path) {
         startSize_ = fi.size();
         startTime_ = fi.lastModified();
     }
-#endif
     loading_ = true;
+    loadKeepsCamera_ = keepCamera;
     browseFrom_.clear();  // set again only if this file fails
     if (popup_) popup_->hide();
     previousFile_ = currentFile_;
     currentFile_ = path;
-#ifdef CADSCOUT_LITE
     previousZipEntry_ = zipEntry_;
     zipEntry_ = entry;
-#endif
     openBtn_->setEnabled(false);
     hint_->hide();
     setStatus(tx("Loading %1 ...").arg(shownName(path)));
@@ -1408,16 +1398,10 @@ void MainWindow::openFile(const QString& path) {
     keepViewNext_ = false;
     progress_ = std::make_shared<LoadProgress>();
     const std::shared_ptr<LoadProgress> progress = progress_;
-#ifdef CADSCOUT_LITE
     loadClock_.restart();
     cancelBtn_->setEnabled(true);
     progressTimer_.start();
-#endif
-#ifdef CADSCOUT_LITE
     const QString zipEntry = entry;
-#else
-    const QString zipEntry;
-#endif
     QThread* t = QThread::create([this, utf8, path, zipEntry, quality, useCache, cacheLimit, cacheMinSeconds, keepView,
                                   progress] {
         std::shared_ptr<Model> model;
@@ -1427,13 +1411,12 @@ void MainWindow::openFile(const QString& path) {
         int skipped = 0;        // zip side files (textures, materials) that could not be unpacked
         try {
             std::string sourceUtf8 = utf8;
-#ifdef CADSCOUT_LITE
             if (!zipEntry.isEmpty()) {
                 progress->stage = int(LoadStage::Reading);
                 source = unpackZipModel(path, zipEntry, &skipped);
                 sourceUtf8 = source.toUtf8().toStdString();
             }
-#endif
+            const auto lock = lockReading(*progress);  // waits while the background part is read
             if (useCache) model = ModelCache::load(source, int(quality));
             if (!model) {
                 model = loadModelFile(sourceUtf8, quality, progress.get());
@@ -1469,7 +1452,6 @@ void MainWindow::onLoaded(std::shared_ptr<Model> model, const QString& path, con
     QApplication::restoreOverrideCursor();
     loading_ = false;
     openBtn_->setEnabled(true);
-#ifdef CADSCOUT_LITE
     progressTimer_.stop();
     loadCard_->hide();
     if (!pendingZip_.isEmpty()) {  // a zip model chosen while this load ran: open it now
@@ -1477,12 +1459,9 @@ void MainWindow::onLoaded(std::shared_ptr<Model> model, const QString& path, con
         pendingZip_.clear();
         QTimer::singleShot(0, this, [this, zip] { openFile(zip); });
     }
-#endif
     if (error == kCancelled) {  // Cancel pressed: nothing changes, the model shown before stays
         currentFile_ = previousFile_;
-#ifdef CADSCOUT_LITE
         zipEntry_ = previousZipEntry_;
-#endif
         hint_->setVisible(!viewport_->hasModel());
         layoutOverlays();
         setStatus(viewport_->hasModel() ? tx("Loading cancelled - %1").arg(info_) : tx("Loading cancelled"));
@@ -1500,9 +1479,7 @@ void MainWindow::onLoaded(std::shared_ptr<Model> model, const QString& path, con
         // continue from the failed file, so a broken file in a folder can be stepped past.
         browseFrom_ = path;
         currentFile_ = previousFile_;
-#ifdef CADSCOUT_LITE
         zipEntry_ = previousZipEntry_;
-#endif
         QMessageBox::warning(this, "CADscout", error);
         return;
     }
@@ -1510,16 +1487,8 @@ void MainWindow::onLoaded(std::shared_ptr<Model> model, const QString& path, con
     browseFrom_.clear();
     titleLabel_->setText(shownName(path));
     titleLabel_->update();
-#ifdef CADSCOUT_LITE
     nameArrow_->show();
-#endif
-#ifdef CADSCOUT_LITE
     setWindowTitle(shownName(path) + " - CADscout Lite");
-#else
-    buildTree();
-    updateTreeAvailability();
-    setWindowTitle(QFileInfo(path).fileName());  // Qt adds " - CADscout Full" (the application display name)
-#endif
     // Status bar text: CAD files show loading time, faces, triangles; Bambu/Orca projects show loading time,
     // printer, nozzle size and number of filaments (Model::extraInfo).
     const QString loadTime =
@@ -1528,7 +1497,6 @@ void MainWindow::onLoaded(std::shared_ptr<Model> model, const QString& path, con
         info_ = loadTime + "  ·  " + QString::fromStdString(model->extraInfo);
     else
         info_ = loadTime + "  ·  " + tx("%1 faces").arg(model->faceCount) + "  ·  " + tx("%1 triangles").arg(model->triangleCount);
-#ifdef CADSCOUT_LITE
     {
         // Model size. The unit is shown only for formats that define it (or where mm is the convention).
         sizeUnit_ = extensionIsMillimetres(QFileInfo(zipEntry_.isEmpty() ? path : zipEntry_).suffix().toLower()) ? " mm" : "";
@@ -1550,8 +1518,7 @@ void MainWindow::onLoaded(std::shared_ptr<Model> model, const QString& path, con
         const QFileInfo fi(path);
         if (fi.size() != loadedSize_ || fi.lastModified() != loadedTime_) scheduleReload();
     }
-#endif
-    viewport_->setModel(model, keepView);
+    viewport_->setModel(model, keepView, loadKeepsCamera_);
     if (viewport_->selectedPart() < 0) setStatus(info_);  // a reload keeps the clicked part and its status text
     infoPanel_->setSections(model->sections, keepView);
     infoTab_->setVisible(infoPanel_->hasContent());

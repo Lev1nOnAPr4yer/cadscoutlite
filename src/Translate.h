@@ -5,7 +5,7 @@
 
 // Interface languages. The texts of the program are written in English in the code; tx() / tr8() look them up in the
 // table in Translate.cpp and return the translation for the language chosen at start (English when there is none).
-// Lite lets the user choose the language (Settings > General); Full stays English.
+// Lite lets the user choose the language (Settings > General).
 enum class Language { English = 0, Portuguese, German, Spanish, Slovak };
 
 void setLanguage(Language language);  // call once at start, before any window exists

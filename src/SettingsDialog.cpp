@@ -4,6 +4,11 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QDir>
+#include <QSettings>
+#include <QSlider>
 #include <QFormLayout>
 #include <QHeaderView>
 #include <QHBoxLayout>
@@ -19,6 +24,7 @@
 #include <algorithm>
 #include <functional>
 
+#include "Formats.h"
 #include "Icons.h"
 #include "ModelCache.h"
 #include "ModernStyle.h"
@@ -246,22 +252,20 @@ SettingsDialog::SettingsDialog(const Controls& initial, int meshQuality, const P
     root->addLayout(body, 1);
 
     const int supportCat = addCategory(tx("Support"));  // first category = the page Settings opens on
-#ifdef CADSCOUT_LITE
     const int generalCat = addCategory(tx("General"));
-#endif
     const int controlsCat = addCategory(tx("Controls"));
     const int shortcutsCat = addCategory(tx("Shortcuts"));
     const int meshCat = addCategory(tx("Mesh quality"));
     const int plateCat = addCategory(tx("Print plate"));
+    const int backgroundCat = addCategory(tx("Background Part"));
     const int cacheCat = addCategory(tx("Cache"));
     buildSupportItems(supportCat);
-#ifdef CADSCOUT_LITE
     buildGeneralItems(generalCat);
-#endif
     buildControlsItems(controlsCat);
     buildShortcutItems(shortcutsCat);
     buildMeshItems(meshCat, meshQuality);
     buildPlateItems(plateCat, plate);
+    buildBackgroundItems(backgroundCat);
     buildCacheItems(cacheCat);
 
     empty_ = new QLabel(tx("No settings found."));
@@ -278,11 +282,7 @@ SettingsDialog::SettingsDialog(const Controls& initial, int meshQuality, const P
 #ifndef CADSCOUT_VERSION
 #define CADSCOUT_VERSION "dev"
 #endif
-#ifdef CADSCOUT_LITE
     auto* version = new QLabel(QString("CADscout Lite %1").arg(CADSCOUT_VERSION));
-#else
-    auto* version = new QLabel(QString("CADscout Full %1").arg(CADSCOUT_VERSION));
-#endif
     version->setStyleSheet("QLabel{color:palette(placeholder-text);}");
     auto* footer = new QHBoxLayout;
     footer->addWidget(version);
@@ -360,6 +360,13 @@ void SettingsDialog::buildGeneralItems(int cat) {
     arrows_->setChecked(QSettings().value("browse/arrowKeys", true).toBool());
     addItem(cat, tx("Browse files"), tx("Turn this off if you do not want the arrow keys to change the model."), arrows_);
 
+    keepCamera_ = new FlatCheckBox(tx("Keep the camera angle when the arrow keys open another file"));
+    keepCamera_->setChecked(QSettings().value("browse/keepCamera", true).toBool());
+    addItem(cat, tx("Keep view"),
+            tx("The next or previous file is shown from the same angle and zoom as the one before, so different versions "
+               "of the same part can be compared. Turn this off to fit every file to the view instead."),
+            keepCamera_);
+
     reload_ = new FlatCheckBox(tx("Reload the model when its file changes"));
     reload_->setChecked(QSettings().value("browse/autoReload", true).toBool());
     addItem(cat, tx("Reload"),
@@ -398,7 +405,7 @@ void SettingsDialog::buildControlsItems(int cat) {
     addItem(cat, tx("Preset"), tx("Start from a ready-made mouse layout, then change single bindings in the table below."), presets);
 
     // The bindings are kept in these (hidden) boxes; the table shows them and the pencil edits them.
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < kBindings; ++i) {
         button_[i] = new ModernComboBox(this);
         button_[i]->addItems({tx("Left"), tx("Middle"), tx("Right")});
         button_[i]->hide();
@@ -409,15 +416,15 @@ void SettingsDialog::buildControlsItems(int cat) {
 
     auto* table = new BindingTable;
     controlsTable_ = table;
-    const char* names[3] = {"Orbit", "Pan", "Zoom (drag)"};
-    for (int i = 0; i < 3; ++i) table->addRow(tx(names[i]), {}, tx("3D view"), tx("Default"), true);
+    const char* names[kBindings] = {"Orbit", "Pan", "Zoom (drag)", "Rotate view (roll)"};
+    for (int i = 0; i < kBindings; ++i) table->addRow(tx(names[i]), {}, tx("3D view"), tx("Default"), true);
     table->addRow(tx("Zoom (wheel)"), {tx("Mouse Wheel")}, tx("3D view"), tx("Built-in"), false);
     table->addRow(tx("Select part / plate"), {tx("Left Button")}, tx("3D view"), tx("Built-in"), false);
     table->onEdit = [this](int r) {
-        if (r < 3) editBinding(r);
+        if (r < kBindings) editBinding(r);
     };
     addWide(cat, tx("Mouse controls of the 3D view. Click the pencil to change a binding."), table,
-            "orbit pan zoom wheel mouse select part plate bindings", table);
+            "orbit pan zoom roll rotate turn wheel mouse select part plate bindings", table);
 
     invert_ = new FlatCheckBox(tx("Reverse the direction of mouse wheel zoom"));
     addItem(cat, tx("Invert wheel"), QString(), invert_);
@@ -427,7 +434,6 @@ void SettingsDialog::buildShortcutItems(int cat) {
     auto* table = new BindingTable;
     table->addRow(tx("Open model"), {"Ctrl", "O"}, tx("Anywhere"), tx("Built-in"), false);
     table->addRow(tx("Fit to view"), {"F"}, tx("Anywhere"), tx("Built-in"), false);
-#ifdef CADSCOUT_LITE
     table->addRow(tx("Next file in folder"), {"→"}, tx("Model loaded"), tx("Built-in"), false);
     table->addRow(tx("Previous file in folder"), {"←"}, tx("Model loaded"), tx("Built-in"), false);
     table->addRow(tx("Snapshot"), {"Ctrl", "C"}, tx("Model loaded"), tx("Built-in"), false);
@@ -435,17 +441,12 @@ void SettingsDialog::buildShortcutItems(int cat) {
     table->addRow(tx("Open in new window"), {"Ctrl", "N"}, tx("Anywhere"), tx("Built-in"), false);
     table->addRow(tx("Cancel loading"), {"Esc"}, tx("While a file loads"), tx("Built-in"), false);
     table->addRow(tx("Hide a part, make it transparent"), {tx("Right Button")}, tx("Click on a part"), tx("Built-in"), false);
-#endif
-#ifndef CADSCOUT_LITE
-    table->addRow(tx("Show / hide edges"), {"E"}, tx("Anywhere"), tx("Built-in"), false);
-    table->addRow(tx("Home view"), {"H"}, tx("Anywhere"), tx("Built-in"), false);
-    table->addRow(tx("Show / hide assembly tree"), {"T"}, tx("Anywhere"), tx("Built-in"), false);
-#endif
+    table->addRow(tx("Show / hide background part"), {"B"}, tx("Background part set"), tx("Built-in"), false);
     table->addRow(tx("Show / hide project information"), {"I"}, tx("3MF project loaded"), tx("Built-in"), false);
     table->addRow(tx("About CADscout"), {"F1"}, tx("Anywhere"), tx("Built-in"), false);
     table->addRow(tx("Close the info popup"), {"Esc"}, tx("Anywhere"), tx("Built-in"), false);
     addWide(cat, tx("Keyboard shortcuts of the viewer. They are fixed and cannot be changed."), table,
-            "keyboard keys shortcuts open fit edges home tree popup", table);
+            "keyboard keys shortcuts open fit edges home tree popup background", table);
 }
 
 // Shows the current bindings (modifier + mouse button) in the table; marks rows that differ from the CAD defaults.
@@ -455,8 +456,8 @@ void SettingsDialog::refreshControlsTable() {
     static const char* buttonNames[3] = {"Left Button", "Middle Button", "Right Button"};
     static const char* modifierNames[4] = {"", "Shift", "Ctrl", "Alt"};
     const Controls def = Controls::cad();
-    const Binding* defs[3] = {&def.orbit, &def.pan, &def.zoom};
-    for (int i = 0; i < 3; ++i) {
+    const Binding* defs[kBindings] = {&def.orbit, &def.pan, &def.zoom, &def.roll};
+    for (int i = 0; i < kBindings; ++i) {
         const int b = button_[i]->currentIndex(), m = modifier_[i]->currentIndex();
         QStringList keys;
         if (m > 0) keys << modifierNames[m];
@@ -468,7 +469,7 @@ void SettingsDialog::refreshControlsTable() {
 }
 
 void SettingsDialog::editBinding(int i) {
-    static const char* names[3] = {"Orbit", "Pan", "Zoom (drag)"};
+    static const char* names[kBindings] = {"Orbit", "Pan", "Zoom (drag)", "Rotate view (roll)"};
     QDialog dlg(this);
     dlg.setWindowTitle(tx("Change binding: %1").arg(tx(names[i])));
     auto* v = new QVBoxLayout(&dlg);
@@ -626,6 +627,74 @@ void SettingsDialog::buildPlateItems(int cat, const PlateSettings& plate) {
     updateEnabled();
 }
 
+void SettingsDialog::buildBackgroundItems(int cat) {
+    // The file: a read-only name box, Browse and Remove.
+    auto* fileRow = new QWidget;
+    auto* row = new QHBoxLayout(fileRow);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(8);
+    refPath_ = new QLineEdit;
+    refPath_->setReadOnly(true);
+    refPath_->setContextMenuPolicy(Qt::NoContextMenu);
+    refPath_->setPlaceholderText(tx("No background part"));
+    refPath_->setFixedWidth(380);
+    const QString path = QSettings().value("background/path").toString();
+    refPath_->setText(QDir::toNativeSeparators(path));
+    refPath_->setToolTip(QDir::toNativeSeparators(path));
+    auto* browse = new QPushButton(tx("Browse..."));
+    auto* remove = new QPushButton(tx("Remove"));
+    row->addWidget(refPath_);
+    row->addWidget(browse);
+    row->addWidget(remove);
+    connect(browse, &QPushButton::clicked, this, [this] {
+        const QString current = QDir::fromNativeSeparators(refPath_->text());
+        const QString dir = current.isEmpty() ? QSettings().value("lastDir").toString() : QFileInfo(current).absolutePath();
+        const QString chosen = QFileDialog::getOpenFileName(
+            this, tx("Choose Background Part"), dir,
+            tx("3D Models") + " (" + modelFilterPatterns() + ");;" + tx("All Files") + " (*.*)");
+        if (chosen.isEmpty()) return;
+        refPath_->setText(QDir::toNativeSeparators(chosen));
+        refPath_->setToolTip(refPath_->text());
+        refVisible_->setChecked(true);  // a new choice should be seen
+    });
+    connect(remove, &QPushButton::clicked, this, [this] {
+        refPath_->clear();
+        refPath_->setToolTip(QString());
+    });
+    addItem(cat, tx("File"),
+            tx("A model that is always shown together with the file you open, for example the part that the open part "
+               "mounts to. It stays when you open other files, so you can see how different versions of a part fit to it. "
+               "It is drawn where its own file puts it and cannot be clicked. You can also choose \"Use as Background "
+               "Part\" in the menu of the file name at the top."),
+            fileRow);
+
+    auto* opacityRow = new QWidget;
+    auto* orow = new QHBoxLayout(opacityRow);
+    orow->setContentsMargins(0, 0, 0, 0);
+    orow->setSpacing(12);
+    refOpacity_ = new QSlider(Qt::Horizontal);
+    refOpacity_->setRange(5, 100);
+    refOpacity_->setSingleStep(5);
+    refOpacity_->setPageStep(10);
+    refOpacity_->setFixedWidth(260);
+    refOpacity_->setValue(std::clamp(QSettings().value("background/opacity", 40).toInt(), 5, 100));
+    auto* value = new QLabel;
+    value->setMinimumWidth(48);
+    auto showValue = [this, value] { value->setText(QString("%1 %").arg(refOpacity_->value())); };
+    showValue();
+    connect(refOpacity_, &QSlider::valueChanged, this, showValue);
+    orow->addWidget(refOpacity_);
+    orow->addWidget(value);
+    addItem(cat, tx("Opacity"),
+            tx("How solid the background part looks. Below 100 % it is see-through, so the open model stays visible "
+               "inside and behind it."),
+            opacityRow);
+
+    refVisible_ = new FlatCheckBox(tx("Show the background part"));
+    refVisible_->setChecked(QSettings().value("background/visible", true).toBool());
+    addItem(cat, tx("Show"), tx("The B key shows and hides the background part at any time."), refVisible_);
+}
+
 void SettingsDialog::refresh() {
     const QStringList words = search_->text().trimmed().toLower().split(' ', Qt::SkipEmptyParts);
     const int cat = categories_->currentRow();
@@ -654,6 +723,14 @@ bool SettingsDialog::browseWithArrows() const { return arrows_ ? arrows_->isChec
 
 bool SettingsDialog::autoReload() const { return reload_ ? reload_->isChecked() : true; }
 
+bool SettingsDialog::keepCameraWhenBrowsing() const { return keepCamera_ ? keepCamera_->isChecked() : true; }
+
+QString SettingsDialog::backgroundPath() const { return refPath_ ? QDir::fromNativeSeparators(refPath_->text()) : QString(); }
+
+int SettingsDialog::backgroundOpacity() const { return refOpacity_ ? refOpacity_->value() : 40; }
+
+bool SettingsDialog::backgroundVisible() const { return refVisible_ ? refVisible_->isChecked() : true; }
+
 bool SettingsDialog::useInches() const { return units_ ? units_->currentIndex() == 1 : false; }
 
 int SettingsDialog::languageSetting() const { return language_ ? language_->currentIndex() : 0; }
@@ -676,8 +753,8 @@ PlateSettings SettingsDialog::plateSettings() const {
 }
 
 void SettingsDialog::apply(const Controls& c) {
-    const Binding* all[3] = {&c.orbit, &c.pan, &c.zoom};
-    for (int i = 0; i < 3; ++i) {
+    const Binding* all[kBindings] = {&c.orbit, &c.pan, &c.zoom, &c.roll};
+    for (int i = 0; i < kBindings; ++i) {
         for (int k = 0; k < 3; ++k)
             if (kButtons[k] == all[i]->button) button_[i]->setCurrentIndex(k);
         for (int k = 0; k < 4; ++k)
@@ -689,8 +766,8 @@ void SettingsDialog::apply(const Controls& c) {
 
 Controls SettingsDialog::controls() const {
     Controls c;
-    Binding* all[3] = {&c.orbit, &c.pan, &c.zoom};
-    for (int i = 0; i < 3; ++i) {
+    Binding* all[kBindings] = {&c.orbit, &c.pan, &c.zoom, &c.roll};
+    for (int i = 0; i < kBindings; ++i) {
         all[i]->button = kButtons[button_[i]->currentIndex()];
         all[i]->modifier = kMods[modifier_[i]->currentIndex()];
     }
@@ -700,9 +777,9 @@ Controls SettingsDialog::controls() const {
 
 void SettingsDialog::accept() {
     const Controls c = controls();
-    const Binding* all[3] = {&c.orbit, &c.pan, &c.zoom};
-    for (int i = 0; i < 3; ++i)
-        for (int j = i + 1; j < 3; ++j)
+    const Binding* all[kBindings] = {&c.orbit, &c.pan, &c.zoom, &c.roll};
+    for (int i = 0; i < kBindings; ++i)
+        for (int j = i + 1; j < kBindings; ++j)
             if (all[i]->button == all[j]->button && all[i]->modifier == all[j]->modifier) {
                 QMessageBox::warning(this, tx("Conflict"), tx("Two actions use the same button and modifier."));
                 return;

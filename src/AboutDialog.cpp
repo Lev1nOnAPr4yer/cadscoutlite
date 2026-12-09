@@ -22,11 +22,7 @@ QString readResource(const char* path) {
 }  // namespace
 
 AboutDialog::AboutDialog(QWidget* parent) : QDialog(parent) {
-#ifdef CADSCOUT_LITE
     const QString appName = "CADscout Lite";
-#else
-    const QString appName = "CADscout Full";
-#endif
     setWindowTitle(tx("About CADscout"));
     resize(700, 580);
     setStyleSheet(
@@ -53,7 +49,6 @@ AboutDialog::AboutDialog(QWidget* parent) : QDialog(parent) {
     license->setWordWrap(true);
     root->addWidget(license);
 
-#ifdef CADSCOUT_LITE
     // Opens the review window of the CADscout Lite page in the Microsoft Store (Store ID 9NM96BXSNB6V).
     const QString linkColor = palette().color(QPalette::Window).lightness() < 128 ? "#2f9bff" : "#0a7ae0";
     auto* early = new QLabel(
@@ -62,12 +57,6 @@ AboutDialog::AboutDialog(QWidget* parent) : QDialog(parent) {
             .arg("<a href=\"ms-windows-store://review/?ProductId=9NM96BXSNB6V\"><span style=\"color:" + linkColor + ";\">" +
                  tx("leave a review in the Microsoft Store") + "</span></a>"));
     early->setOpenExternalLinks(true);
-#else
-    auto* early = new QLabel(
-        tx("<b>Early version.</b> CADscout has not been tested with many files yet. If a file does not open correctly, "
-           "or you have an idea, please %1.")
-            .arg(tx("leave a review in the Microsoft Store")));
-#endif
     early->setWordWrap(true);
     root->addSpacing(4);
     root->addWidget(early);

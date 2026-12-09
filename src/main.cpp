@@ -34,32 +34,21 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     app.setStyleSheet(modernStyleSheet());
     QApplication::setOrganizationName("CADscout");
-#ifdef CADSCOUT_LITE
     QApplication::setApplicationName("CADscout Lite");
     QApplication::setApplicationDisplayName("CADscout Lite");
-#else
-    QApplication::setApplicationName("CADscout");
-    QApplication::setApplicationDisplayName("CADscout Full");
-#endif
 
     // The app used to be called "STEP Viewer". Copy settings saved under that name (mouse controls, plate,
     // mesh quality, last folder) once, the first time the new name runs.
     {
         QSettings current;
         if (current.allKeys().isEmpty()) {
-#ifdef CADSCOUT_LITE
             QSettings old("StepViewer", "STEP Viewer Light");
-#else
-            QSettings old("StepViewer", "STEP Viewer");
-#endif
             for (const QString& key : old.allKeys()) current.setValue(key, old.value(key));
         }
     }
 
-#ifdef CADSCOUT_LITE
-    // Interface language (Settings > General); Full stays English.
+    // Interface language (Settings > General).
     setLanguage(languageFromSetting(QSettings().value("ui/language", 0).toInt()));
-#endif
 
     if (!openGlAvailable()) {
         QMessageBox::critical(nullptr, QApplication::applicationDisplayName(),

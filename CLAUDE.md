@@ -1,21 +1,10 @@
-# CADscout (Qt6 + OpenCASCADE, Windows)
+# CADscout Lite (Qt6 + OpenCASCADE, Windows)
 
 ## Rule: rebuild after every code change
-After any prompt in which you change source, CMake or resource files, run `build_all.bat` in cmd
-(`cmd /c build_all.bat` from the project root) before finishing, and report whether it succeeded.
-It builds Full and Lite, stages `build\package\*`, and nothing else (no installer: the apps are published as MSIX, see below).
-If the Lite exe is locked because the app is open, tell the user to close it.
-
-## Rule: which app is being changed
-The user starts change requests with **[Lite]**, **[Full]** or **[Both]**.
-- **[Lite]**: change only the Lite app. Put the code inside `#ifdef CADSCOUT_LITE` (or a Lite-only file/target)
-  so Full is not affected.
-- **[Full]**: change only the Full app. Put the code inside `#ifndef CADSCOUT_LITE` (or a Full-only target) so
-  Lite is not affected. Libraries needed only by Full should be linked only to the `CADscout` target.
-- **[Both]**: shared code, no `#ifdef` needed.
-- If a request changes app behaviour or looks and has no tag, **ask which app (Lite, Full or Both) before editing**.
-  Questions, explanations and build/installer-only tasks don't need a tag.
-- When finishing, say which app(s) the change affects.
+After any prompt in which you change source, CMake or resource files, build before finishing and report whether it
+succeeded. On Windows: `cmd /c build_all.bat` from the project root (builds Lite and stages `build\package\Lite`; if the exe
+is locked because the app is open, tell the user to close it). Without Windows (e.g. a cloud session): push to `main` and
+check the GitHub Actions run of `.github/workflows/build.yml` (it also publishes the zip, see "GitHub build" below).
 
 ## About the user
 Not a software engineer: explain results in plain language and avoid jargon.
@@ -23,14 +12,14 @@ Not a software engineer: explain results in plain language and avoid jargon.
 ## Project summary
 A Windows desktop app for viewing 3D CAD models (STEP and other formats). Written in C++17 with Qt 6 (window/UI)
 and OpenCASCADE 8 (reads CAD files and turns surfaces into triangles). Libraries come from vcpkg (`vcpkg.json`,
-`vcpkg_installed/`). The same source builds two apps:
-- **CADscoutFull.exe** – frameless window like Lite (no Windows title bar: own top bar with the app name "CAD**scout**" at the
-  left (Lite: "CAD**scout** Lite"; "scout" in blue, bold, `MainWindow::updateBrand`; no "Full" in the name on purpose) and the open file's name in the
-  middle, min/max/close buttons, resize grips, drag/double-click on the empty bar; the shared code is in `MainWindow.cpp`
-  `buildWindowControls`/`TitleLabel`), text toolbar, assembly tree (T), edges toggle (E), home view (H), fit (F), settings.
-- **CADscoutLite.exe** (built with `CADSCOUT_LITE`) – minimal frameless window with its own min/max/close
-  buttons and resize grips, icon-only toolbar, no tree, perspective toggle, and an **Open in Full** button that
-  launches `CADscoutFull.exe` from the same folder.
+`vcpkg_installed/`). This fork only builds **CADscoutLite.exe**: the Full edition (`CADscoutFull.exe`), its code
+(`#ifndef CADSCOUT_LITE` branches), "Open in Full", the Microsoft Store/MSIX packaging, the Explorer right-click DLL and the
+`make_sample` tool were removed on the user's request ("I only want and need CAD Lite"). There are no `CADSCOUT_LITE`
+switches any more; notes below that still mention Full or the Store describe the history of the code.
+- **CADscoutLite.exe** – minimal frameless window (no Windows title bar: own top bar with "CAD**scout** Lite" at the left,
+  the file name in the middle, min/max/close buttons, resize grips; `MainWindow::buildWindowControls`/`TitleLabel`),
+  icon-only toolbar, perspective toggle. The assembly tree, ViewCube, Fit and Edges buttons are still created by the
+  code but hidden (left from the shared Full/Lite code).
 
 How it works:
 - `main.cpp` – sets up OpenGL 3.3, reads command-line options: a file path, `--screenshot <file>`, `--tree`,
@@ -49,12 +38,19 @@ How it works:
 - `SettingsDialog` – searchable settings for mouse controls and mesh quality.
 - `Icons.h` + `resources/icons/` – Tabler SVG icons (MIT), recoloured for the theme.
 
-Packaging: `CMakeLists.txt` defines targets `CADscout` (Full), `CADscoutLite`, `make_sample`, and install
-components Lite/Full that copy the needed DLLs. `build\package\Lite` and `build\package\Full` (Full also holds Lite) are the folders
-the MSIX packages are made from.
+Packaging: `CMakeLists.txt` defines the target `CADscoutLite` and the install component `Lite`, which copies the exe, the
+needed DLLs, `platforms/qwindows.dll`, the Microsoft C++ runtime DLLs (`InstallRequiredSystemLibraries`, so no Visual C++
+Redistributable is needed) and the licence files. The program is distributed as that folder, zipped (no installer).
+
+GitHub build (`.github/workflows/build.yml`, Windows runner): on every push to `main` (or "Run workflow" by hand) it
+clones vcpkg at the pinned commit `VCPKG_COMMIT` (OpenCASCADE 8.0.1, Qt 6.12 at the time), builds the libraries with the
+release-only triplet `ci/triplets/x64-windows-release.cmake` (kept with actions/cache; the first run takes 1-2 hours,
+later runs minutes), builds `CADscoutLite`, installs the `Lite` component, uploads it as an artifact and replaces the
+GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zip`. To update the libraries, change
+`VCPKG_COMMIT` (and regenerate `THIRD-PARTY-NOTICES.txt`).
 
 ## Name
-- The app is called **CADscout** (tagline "CAD & 3D print file viewer"); editions CADscout Lite and CADscout Full. It was
+- The app is called **CADscout** (tagline "CAD & 3D print file viewer"); this fork is CADscout Lite only. It was
   called "STEP Viewer" until the rename; the project folder is still `light_step_reader`. Do not use the old name in
   new text. `main.cpp` copies settings saved under the old name once (QSettings org `StepViewer`).
 - `README.md` describes the project for GitHub: keep its format list and build steps in sync when they change.
@@ -63,33 +59,19 @@ the MSIX packages are made from.
 - CADscout is free (never sold) and MIT-licensed (`LICENSE`, "CADscout contributors"; no personal name). Third-party licenses
   are in `THIRD-PARTY-NOTICES.txt`, generated by `python tools/make_notices.py` from the vcpkg license files: **regenerate it
   whenever a library is added or its version changes**. Both files are embedded in the app (`resources/legal.qrc`, shown
-  in the About window, `src/AboutDialog.cpp`: toolbar button "About" in Full, info icon in Lite, shortcut F1; it is
+  in the About window, `src/AboutDialog.cpp`: info icon in the toolbar, shortcut F1; it is
   not part of Settings) and installed next to the programs (`CMakeLists.txt` `install(FILES ...)`).
 - Qt is used under the LGPL v3 and must stay separate, replaceable DLLs (never link it statically). Same for OpenCASCADE
   (LGPL 2.1 + OCCT exception: keep the "uses Open CASCADE Technology" notice).
-- Plan (decided with the user): 1) public GitHub repo (source code);
-  2) the Microsoft Store as **two MSIX packages = two Store listings** (decided with the user): **CADscout Lite**
-  (only `CADscoutLite.exe`) and **CADscout Full** (`CADscoutFull.exe` + `CADscoutLite.exe`, so Full users get both programs
-  after installing). Built from `build\package\Lite` and `build\package\Full` with the Windows SDK (`makeappx`), not MSI.
-  Lite's "Open in Full" button stays; when `CADscoutFull.exe` is not in its folder it says "CADscout Full is coming soon" (text to revisit when Full is released; older text: "Install the full version
-  (CADscout Full) to open this model in it.") (already implemented, no cross-package launch needed). Store needs: app icon + logo sizes (the exes have no icon yet), `AppxManifest.xml` (4-part version,
-  `runFullTrust`, dependency on `Microsoft.VCLibs.140.00.UWPDesktop` because the C++ runtime is not bundled), file
-  associations (the app already opens a path given on the command line), privacy/age rating, a Partner Center account (the
-  publisher name is public; new individual accounts need ID verification), reserve the name "CADscout". Optional: a friendly
-  message when OpenGL 3.3 is not available. Qt/LGPL vs Store has no clear legal answer (Qt says stores with conflicting rules
-  can't be used with the LGPL option; free open-source Qt apps such as KDE's Kate and Okular are in the Store anyway): not legal advice.
-  Do not put "Bambu", "Orca" or "SolidWorks" in the app name; keep listing wording factual (trademarks).
-- No Inno Setup / installer exe: distribution is MSIX through the Store only (decided with the user). Do not mention Inno Setup.
-- First release: **Lite only** (Full follows later; Lite's "Open in Full" says "CADscout Full is coming soon").
 - **Donation buttons** (Buy Me a Coffee, Ko-fi): shown in Settings (first category "Support", the page Settings opens on) and
   in the About window, via `src/SupportButtons.cpp`; their web addresses are the two constants in `src/Support.h`
   (set; an empty address would make the button say "not set up yet"). The same links are in README.md (Support section)
-  and `.github/FUNDING.yml` (GitHub "Sponsor" button): keep the three in sync. Store rules (read in the official Microsoft Store Policies
+  and `.github/FUNDING.yml` (GitHub "Sponsor" button): keep the three in sync. (Store rules, from when the app was in the Microsoft Store: Microsoft Store Policies
   7.20, section 10.8.2): plain donations through a third-party payment service are allowed, also by opening the browser after
   install, as long as donors get NOTHING in return (no features, no ad removal; that would require the Store's own in-app
   purchase), the provider is named on the button, it is not presented as charity, and "uses a third-party payment service"
   is declared in Partner Center at submission. So the buttons stay in the Store version. Also from the same policy: a
-  company account is required if the app/publisher name reads like a business (may apply to "CADscout"); decide at registration.
+  company account is required if the app/publisher name reads like a business.)
 
 ## Versions and git
 - The project is a git repository (branch `main`). `build/` and `vcpkg_installed/` are generated and ignored (`.gitignore`).
@@ -98,10 +80,8 @@ the MSIX packages are made from.
   (`git push origin --tags`) after a release tag.
 - **No personal details in the repository**: commits use the anonymous identity `CADscout <noreply@cadscout.invalid>`
   (set locally in this repo on purpose; do not change it) and sample files/commit messages/docs must not contain the
-  user's name, email, Windows user name or local paths. `tools/make_sample.cpp` already writes "CADscout" as the IGES
-  author. The repository address contains the GitHub account name; that cannot be avoided. Accepted exceptions (public
-  anyway): the donation page names in `src/Support.h`, README.md and `.github/FUNDING.yml`, and the Partner Center publisher
-  values in `msix/AppxManifest.xml` (Identity Name, PublisherDisplayName). Add no other personal details.
+  user's name, email, Windows user name or local paths. The repository address contains the GitHub account name; that cannot be avoided. Accepted exceptions (public
+  anyway): the donation page names in `src/Support.h`, README.md and `.github/FUNDING.yml`. Add no other personal details.
 - **Commit only when the user asks.** Use short plain messages and end them with the attribution line from the session
   instructions. Never push anywhere unless asked.
 - **The version number lives only in `vcpkg.json` (`version-string`, x.y.z).** CMake reads it from there: the apps show it in
@@ -134,11 +114,11 @@ the MSIX packages are made from.
 - STEP loading speed (`StepLoader.cpp`): OpenCASCADE's built-in shape repair (87% of the translate time, one core) is switched off
   and `Builder::healParts` runs the same default repair for every distinct part on all cores, then carries the face colours over.
   Needs `Runtime.Tolerance` (set to 1e-5 mm). Results match the old path within ~0.02% of faces. `CADSCOUT_TIMING=1` prints the
-  time of each stage; `make_sample.exe out.stp --heavy N` writes a big test STEP. Tried and dropped: adding only pcurves
+  time of each stage; the removed `make_sample` tool (in git history) wrote big test STEPs. Tried and dropped: adding only pcurves
   (curved faces then fail to mesh).
-- Source in `src/`, helper tool in `tools/make_sample.cpp` (writes sample.stp/.igs/.brep/.stl).
+- Source in `src/`; `tools/make_notices.py` writes THIRD-PARTY-NOTICES.txt.
 - All test models live in `samples/` (one per format: stp, igs, brep, stl, obj+mtl, ply, wrl). Keep new sample
-  files there. To regenerate: `build\Release\make_sample.exe samples\sample.stp`.
+  files there (they were made by the removed `make_sample` tool, see git history).
 - Qt in this build has no PNG support: screenshots from `--screenshot` are BMP.
 - Formats loaded: STEP, IGES, BREP, STL, OBJ, PLY, VRML, glTF/GLB, 3MF, DXF (see `loadModelFile` in
   `src/StepLoader.cpp`). glTF uses OpenCASCADE's reader (needs the `rapidjson` feature in `vcpkg.json` and `TKDEGLTF`).
@@ -147,8 +127,8 @@ the MSIX packages are made from.
 - Test files: `samples/sample.glb`, `sample.3mf` and `sample.dxf` were made by a throwaway Python script.
 - Multi-part samples: stp, igs (3 parts), obj and wrl (house of 3 parts), glb (2), 3mf (2), dxf (3: two colours + lines).
   STL, PLY and BREP hold one object only.
-- One-object formats (`isSingleObjectFormat` in `StepLoader.cpp`: STL, PLY, BREP): the Full app hides the assembly tree
-  and disables its button with a tooltip (`MainWindow::updateTreeAvailability`). Lite has no tree.
+- One-object formats (`isSingleObjectFormat` in `StepLoader.cpp`: STL, PLY, BREP): `Model::singleObject` (the
+  tree that used it was Full only).
 - VRML: the OpenCASCADE reader must get `SetFileLengthUnit(1.0)`; unset it is -1 and mirrors the model. VRML colours and
   per-shape parts only work for top-level `Shape` nodes (not shapes nested inside `Transform`).
 - Bambu Studio / Orca Slicer 3MF (`read3mf` in `src/ExtraFormats.cpp`): detected by `Metadata/model_settings.config`.
@@ -161,9 +141,9 @@ the MSIX packages are made from.
   `firstid/lastid` paths are only tested on `samples/sample_bambu_synthetic.3mf` (made by a script, not by Bambu).
   3MF object files are parsed with a small custom XML tokenizer (the files are huge); keep it fast.
 - Settings window: "Controls" and "Shortcuts" use `BindingTable` (in `SettingsDialog.cpp`), a code-editor-style table
-  (pencil | Command | Keybinding as key caps | When | Source). Controls rows Orbit/Pan/Zoom are editable (pencil opens
+  (pencil | Command | Keybinding as key caps | When | Source). Controls rows Orbit/Pan/Zoom/Rotate view (roll) are editable (pencil opens
   `editBinding`; the values live in hidden combo boxes so `controls()`/`apply()` are unchanged). Shortcuts is a fixed,
-  read-only list: update it by hand when a shortcut is added in `MainWindow.cpp` (E/H/T are Full only). The top search
+  read-only list: update it by hand when a shortcut is added in `MainWindow.cpp`. The top search
   box also filters table rows.
 - Print plate (virtual bed under the model, `Viewport::rebuildPlates` / `drawPlates`, setting in `PlateSettings.h`,
   Settings page "Print plate": Automatic / Custom size / Hidden). Automatic: Bambu/Orca 3MF carry the bed in
@@ -189,10 +169,10 @@ the MSIX packages are made from.
   process on the loader thread, converting to a temporary STEP file before `loadModelFile` continues.
 - glTF/OBJ/VRML files that are Y-up are not rotated to Z-up (only glTF is converted).
 - Images in `resources/logo/`: `button-buymeacoffee.svg`, `button-kofi.bmp` (donation buttons), `qr-buymeacoffee.bmp`, `qr-kofi.bmp`
-  (QR codes) are embedded through `resources/logo.qrc`; Qt here cannot read PNG/WebP, so bitmaps there are BMP. `app-icon-lite.png` / `app-icon-full.png` (cropped square, transparent) are the sources of each edition's program icon (`resources/app-lite.ico`, `resources/app-full.ico`, sizes 16-256, built by hand with Pillow; `resources/app-lite.rc` / `app-full.rc` put them into the exes, set per target in `CMakeLists.txt`) and later of the Store tile images. If a PNG is replaced, regenerate its .ico.
+  (QR codes) are embedded through `resources/logo.qrc`; Qt here cannot read PNG/WebP, so bitmaps there are BMP. `app-icon-lite.png` (cropped square, transparent) is the source of the program icon (`resources/app-lite.ico`, sizes 16-256, built by hand with Pillow; `resources/app-lite.rc` puts it into the exe). If a PNG is replaced, regenerate its .ico.
 - `main.cpp` checks at start (`openGlAvailable`) that an OpenGL 3.3 context can be created; if not it shows a plain message and exits
   instead of failing silently. The message dialog itself was not seen in a test (no PC without OpenGL 3.3 available).
-- Lite-only extras (`#ifdef CADSCOUT_LITE`, `MainWindow.cpp`): Left/Right arrow keys open the previous/next model file of the current
+- Lite-only extras (formerly `#ifdef CADSCOUT_LITE`, `MainWindow.cpp`): Left/Right arrow keys open the previous/next model file of the current
   file's folder (`browseFolder`, natural name order, wraps around; QSettings `browse/arrowKeys`, default on, switch in Settings >
   General); a small arrow right of Open lists the last 8 files (`recentFiles`, `showRecentMenu`, deleted files are dropped);
   the window size/position is remembered (`window/geometry`, saved in `closeEvent`); the status bar ends with the model size
@@ -213,7 +193,7 @@ the MSIX packages are made from.
   English in the code and wrapped in `tx("...")` (Qt) or `tr8`/`tr8f` (loader, std::string); the table `kTable` in `Translate.cpp`
   holds the translations (empty = English). Plurals: `plural(n, "%1 object", "%1 objects")`; Slovak 2-4 uses the key
   "<many>|few". Setting Settings > General > Language (`ui/language`, 0 = like Windows), applied at the next start in `main.cpp`
-  (Full stays English). The model cache key includes the language (part names/info are stored translated). When adding a text,
+  The model cache key includes the language (part names/info are stored translated). When adding a text,
   add it to the table; `python check_tr.py src` (scratch tool, keep the idea) checked that every key exists and placeholders match.
   Not translated: the Explorer right-click entry, the third-party licence texts, values copied from files.
 - Loading progress (Lite): a card at the bottom of the view (after 0.5 s) shows the stage (`LoadProgress` in `StepLoader.h`:
@@ -235,7 +215,7 @@ the MSIX packages are made from.
   an unchanged zip reuses the copy and the model cache recognises it (`unpackZipModel`; folders unused for 7 days are removed).
   OBJ/glTF/VRML also get the other files of their archive folder (materials, textures, buffers); side files that cannot be
   written are skipped, counted in a `<folder>.skipped` note and named in the status bar. A zip model chosen while another load
-  runs opens when it ends (`pendingZip_`). "Open in Full" passes the already unpacked copy (`sourceFile_`). The top bar shows
+  runs opens when it ends (`pendingZip_`). The top bar shows
   "parts.zip › model.stp"; reload/auto-reload keep the chosen model (`zipEntry_`); arrow-key browsing skips zips; units come
   from the inner file. Zip reading (`ZipFile`, `zipModelEntries`, `extractZipModel` in `ExtraFormats.cpp`) reads only the
   needed parts of the archive; stored and deflate entries, no zip64 (>4 GB), no passwords. Entry names without the UTF-8
@@ -257,33 +237,29 @@ the MSIX packages are made from.
 - `src/Formats.h` lists the model file extensions used by the UI (Open dialog, arrow-key browsing, mm units): when adding a format,
   edit it there and in `formatOf` (`StepLoader.cpp`). Buttons and scroll bars share one look in `modernStyleSheet()`
   (`ModernStyle.h`); dialogs only add small overrides (padding).
-- Right-click entry "View with CADscout" (Lite, decided with the user: fixed, no Settings switch, because registry changes by a
-  packaged app are invisible to Explorer). A manifest file-type verb only shows for the file types where CADscout is the default
-  program, so it is a real Explorer command instead: `src/contextmenu/ContextMenu.cpp` (target `CADscoutLiteMenu`, `IExplorerCommand`,
-  DLL without Qt, static runtime, shipped in the Lite package) declared in `msix/AppxManifest.xml` (`desktop4/desktop5` context menu
-  for `*` + `com:SurrogateServer`, CLSID `615599F7-...`). `GetState` hides it unless the file has one of the 14 model extensions
-  (list also in `src/Formats.h`: keep both in sync); `Invoke` starts the app through `IApplicationActivationManager` with the file
-  path; the icon is the exe's (`CADscoutLite.exe,0`). Declaring one ItemType per extension was tried first: Windows showed it only
-  for some types (not .stp/.step/.iges/.brep/.vrml/.gltf/.glb), `*` + GetState works for all.
-- MSIX build (Lite, version 0.2.0 = first release to publish): run `build_all.bat`, then `build_msix.bat` -> `build\CADscoutLite.msix`
-  (unsigned; the Store signs it). Manifest: `msix/AppxManifest.xml` (Identity Name / Publisher / PublisherDisplayName are the Partner
-  Center "Product identity" values and must match them exactly; `@VERSION@` becomes x.y.z.0),
-  tile images `msix/Assets/` (made from `resources/logo/app-icon-lite.png`). The manifest declares the app languages
-  (en-us, pt-pt, de-de, es-es, sk-sk) so the Store lists them; Partner Center then needs a store listing for each (the
-  English text may be reused). `makeappx` validated the manifest, but the package
-  was tested on this PC by registering the unpacked folder (Developer Mode on; `Add-AppxPackage -Register build\msix_stage\AppxManifest.xml`,
-  remove with `Get-AppxPackage CADscout.Lite | Remove-AppxPackage`, needed before rebuilding): Start menu entry, running as a package, "Open with",
-  double-click as default, and the right-click entry with icon for all 14 types (classic menu, Windows 11) work; the entry is hidden for .txt.
-  Not tested: a signed install, the Windows App Certification Kit, Windows 10. Full has no MSIX yet.
 - Code review fixes (done): line-only models (2D DXF) are drawn in a contrasting colour (`Viewport::renderScene`, `linesOnly`);
   so are the 2D lines of a DXF that also has 3D faces (parts without triangles, `EdgeSet::LinesOnly`), also with edges off; DXF
   LWPOLYLINE/POLYLINE bulges and the extrusion direction of ARC/CIRCLE/2D polylines are handled (`expandBulges`, `makeOcs` in
   `ExtraFormats.cpp`); `build_all.bat` empties `build\package` before staging; the point under the cursor is looked up once per
   wheel burst; zip sizes are sanity-checked; shader failures show a message (`Viewport::graphicsFailed`); GL buffers use 64-bit
-  sizes; opening a file while another loads says so in the status bar; the right-click entry shows only for a single selected
-  file. NOT done (need a decision or Full): "Open in Full" cannot find a separately installed Full package (needs Full's package
-  identity or a protocol link); Windows 10 is untested for the right-click entry (manifest MinVersion 10.0.17763.0).
-- Plan (decided with the user): publish Lite 0.2.0 now with "Open in Full" saying Full is coming soon. When Full is released in the
-  Store, update Lite so the button works (needs Full's package identity from Partner Center, or a protocol link declared in Full's
-  manifest; Lite and Full are separate packages, so Lite cannot start Full by file path), then publish a new Lite version
-  (bump `version-string` in `vcpkg.json`, e.g. 0.3.0). Also decide then about the Windows 10 minimum version.
+  sizes; opening a file while another loads says so in the status bar.
+- Features added in 0.4.0 (user request):
+  1. Arrow keys keep the camera: `browseFolder` sets `keepCameraNext_`; `openFile` hands it to the load
+     (`loadKeepsCamera_`) and `onLoaded` calls `Viewport::setModel(model, keepView, keepCamera)`, which keeps orientation,
+     target and distance instead of the isometric fit (only once a model was shown). Unlike `keepView` (reload), hidden /
+     transparent / selected parts are not carried over. Settings > General "Keep view" (`browse/keepCamera`, default on).
+  2. Rotate (roll) the view: Ctrl + left drag (`Controls::roll`, 4th editable row "Rotate view (roll)" in Settings >
+     Controls, saved as `controls/roll_button` / `roll_modifier`). `Drag::Roll` in `Viewport::mouseMoveEvent` turns the camera
+     about its line of sight through `target_` by the angle the cursor moved around the centre of the view (like a dial),
+     ignoring moves within 8 px of the centre. The user uses the "Classic" preset (left = orbit), so Ctrl+left is free.
+  3. Background part: Settings > Background Part (file, opacity 5-100 %, show; QSettings `background/path`,
+     `background/opacity` (percent, default 40), `background/visible`), key B shows/hides it (`toggleBackground`), and the file
+     name menu has "Use as Background Part" (not for models inside a zip). `MainWindow::loadBackground` reads it on its own
+     thread (model cache used) after the window is up; `refLoadId_` drops results of older loads. The open file and the
+     background part are never read at the same time (`lockReading`, a mutex in `MainWindow.cpp`, because the CAD readers
+     keep global settings), and `ModelCache::store` has its own mutex. `Viewport` keeps it as `refModel_` with its own GPU
+     buffers (`refGpu_`, `refEdgeVao_`): at 100 % it is drawn like a solid part (and blocks clicks to parts behind it);
+     below 100 % after the solid parts and edges, blended, without depth writes, edges at 1.5x the opacity. It is never
+     selectable, but its surface counts for the orbit pivot and wheel zoom (`pickPoint` without part). Clip planes and the
+     zoom limits use the sphere around both models (`sceneSphere`); Fit only fits the open model (the background part when
+     nothing is open). Drawn in its file's own coordinates (no offset). Included in snapshots.

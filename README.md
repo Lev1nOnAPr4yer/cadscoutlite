@@ -2,20 +2,21 @@
 
 **CAD & 3D print file viewer for Windows.** Open a model, look around, see what is in it. No CAD program needed.
 
-Two editions are built from the same code:
-
-- **CADscout Lite** – a small, fast window for a quick look at a model. Available now.
-- **CADscout Full** – under development.
+This fork builds only **CADscout Lite** – a small, fast window for a quick look at a model.
 
 ## Download
 
-**CADscout Lite** is free in the Microsoft Store: [get it here](https://apps.microsoft.com/detail/9NM96BXSNB6V).
-If a file does not open correctly, or you have an idea, please leave a review in the Store or open an issue here.
-See [Releases](../../releases) for what changed in each version.
+Every push to `main` is built on GitHub (`.github/workflows/build.yml`). Download the zip from
+[Releases](../../releases) ("Latest build"), or from the **Artifacts** of the newest run in the Actions tab, unpack it
+anywhere and run `CADscoutLite.exe` (no installer; the zip holds every DLL it needs).
 
 ## What CADscout Lite does
 
-- **Look around:** orbit, pan and zoom with CAD-style mouse controls (changeable in Settings), fit, isometric view, perspective on/off, edges on/off, light and dark theme.
+- **Look around:** orbit, pan and zoom with CAD-style mouse controls (changeable in Settings), rotate the view around
+  the screen centre with Ctrl + left drag, fit, isometric view, perspective on/off, light and dark theme.
+- **Compare versions:** the Left/Right arrow keys keep the camera angle when they open the next file, and a
+  **background part** (Settings > Background Part, or "Use as Background Part" in the file name menu) stays in the view
+  whatever file is open, at the opacity you choose; the B key shows or hides it.
 - **Fast:** STEP files are repaired on all processor cores, and models that took a while to load are kept in a cache,
   so opening them again is almost instant.
 - **Parts:** click a part to see its name and size; right-click to hide it, show only it or make it transparent.
@@ -25,7 +26,6 @@ See [Releases](../../releases) for what changed in each version.
   and the hidden or transparent parts.
 - **Browse:** the Left/Right arrow keys open the previous/next model in the folder; recent files; open a second window
   (Ctrl+N); drag and drop.
-- **Explorer:** right-click a model file and choose "View with CADscout".
 - **3D printing projects:** for 3MF files a side panel (key I) shows the printer, print profile, filaments, plates,
   objects and the slicing result.
 - **Languages:** English, Portuguese, German, Spanish and Slovak.
@@ -63,8 +63,7 @@ cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.c
 build_all.bat
 ```
 
-`build_all.bat` builds both editions and stages `build\package\Lite` and `build\package\Full`.
-`build_msix.bat` then makes `build\CADscoutLite.msix`, the Microsoft Store package of CADscout Lite (needs the Windows SDK).
+`build_all.bat` builds CADscout Lite and stages it with all its DLLs in `build\package\Lite`.
 
 The version number lives only in `vcpkg.json` (`version-string`). Test models are in `samples/`.
 
@@ -85,5 +84,4 @@ donation on [Buy Me a Coffee](https://www.buymeacoffee.com/luismatias) or [Ko-fi
 
 ## Status
 
-Early version: CADscout Lite is released in the Microsoft Store and has not been tested with many files yet.
-CADscout Full is under development.
+Early version: CADscout Lite has not been tested with many files yet.

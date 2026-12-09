@@ -22,8 +22,18 @@ public:
     explicit Viewport(QWidget* parent = nullptr);
     ~Viewport() override;
 
-    // keepView: a reload of the same file leaves the camera where it is instead of fitting the model again.
-    void setModel(std::shared_ptr<Model> model, bool keepView = false);
+    // keepView: a reload of the same file leaves the camera where it is instead of fitting the model again (and keeps the
+    // hidden, transparent and selected parts). keepCamera: another file, but the camera stays where it is (arrow keys), so
+    // versions of the same part can be compared from the same angle.
+    void setModel(std::shared_ptr<Model> model, bool keepView = false, bool keepCamera = false);
+    // Background part: a second model that is always drawn with the open one, in its own file's coordinates, so different
+    // versions of a part can be seen against the part they mount to. It cannot be clicked (clicks go to the open model),
+    // and below full opacity it is see-through. nullptr removes it.
+    void setBackgroundModel(std::shared_ptr<Model> model);
+    void setBackgroundOpacity(float opacity);  // 0.05..1
+    void setBackgroundVisible(bool on);
+    bool backgroundVisible() const { return refVisible_; }
+    bool hasBackground() const { return refModel_ != nullptr; }
     // The current view as a picture with a transparent background: no background gradient, print plates or selection
     // highlight, only the model and its edges. Drawn at `scale` times the size of the view (smooth edges) and cropped to
     // the model, with a small margin. Premultiplied ARGB; empty when nothing can be drawn.
@@ -87,6 +97,15 @@ private:
     void renderScene();  // everything paintGL draws, into the framebuffer that is currently bound
     void uploadModel();
     void releaseGpu();
+    void releaseRefGpu();
+    // Puts a model's triangle batches and edge lines on the graphics card.
+    void uploadMesh(const Model& m, std::vector<std::unique_ptr<GpuBatch>>& batches, QOpenGLVertexArrayObject& edgeVao,
+                    QOpenGLBuffer& edgeVbo, int& edgeCount);
+    void uploadRef();
+    bool refShown() const { return refModel_ && refVisible_; }
+    // The sphere around everything drawn: the open model (with its plates) and the background part when it is shown.
+    void sceneSphere(QVector3D& centre, float& radius) const;
+    void drawRefMeshes(const QMatrix4x4& mvp, const QMatrix4x4& view, float alpha);
     void releasePlateGpu();
     void rebuildPlates();  // decides which print plates are shown (file / custom / none) and updates the bounds
     void updateBounds();   // centre and radius of the model plus the shown plates
@@ -98,6 +117,18 @@ private:
     // Which lines drawEdges draws: all, only the outlines of surfaces, or only drawing lines (parts without surfaces).
     enum class EdgeSet { All, SurfaceEdges, LinesOnly };
     void drawEdges(EdgeSet set = EdgeSet::All);  // skips hidden parts' lines
+
+    // Background part (see setBackgroundModel)
+    std::shared_ptr<Model> refModel_;
+    bool refPendingUpload_ = false;
+    bool refVisible_ = true;
+    float refOpacity_ = 0.4f;
+    QVector3D refCenter_{0, 0, 0};
+    float refRadius_ = 1.f;
+    std::vector<std::unique_ptr<GpuBatch>> refGpu_;
+    QOpenGLVertexArrayObject refEdgeVao_;
+    QOpenGLBuffer refEdgeVbo_{QOpenGLBuffer::VertexBuffer};
+    int refEdgeCount_ = 0;
 
     QMatrix4x4 projMatrix() const;
     QMatrix4x4 viewMatrix() const;
@@ -112,7 +143,7 @@ private:
     void scaleAbout(const QVector3D& p, float factor);
     void rotateAbout(const QVector3D& p, const QQuaternion& r);
     bool matches(const Binding& b, QMouseEvent* e) const;
-    enum class Drag { None, Orbit, Pan, Zoom };
+    enum class Drag { None, Orbit, Pan, Zoom, Roll };
     void beginDrag(Drag mode, const QPoint& pos);
 
     Controls controls_ = Controls::load();

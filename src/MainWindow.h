@@ -41,17 +41,12 @@ protected:
     void resizeEvent(QResizeEvent* e) override;
     void changeEvent(QEvent* e) override;
     bool event(QEvent* e) override;  // re-draws the icons when the display scale changes
-#ifdef CADSCOUT_LITE
     void closeEvent(QCloseEvent* e) override;  // remembers the window size and position
-#endif
 
 private slots:
     void openDialog();
     void openSettings();
     void openAbout();
-#ifdef CADSCOUT_LITE
-    void openInFull();
-#endif
 
 private:
     // Both apps draw their own top bar: no Windows title bar, so these replace its buttons and its resizing.
@@ -60,7 +55,6 @@ private:
     void layoutResizeGrips();
     void toggleMaximized();
     void updateBrand();  // "CADScout" (+ "Lite") at the left of the top bar, coloured for the light or dark theme
-#ifdef CADSCOUT_LITE
     QString sizeText(float x, float y, float z) const;  // "W × D × H mm" (or in) in the status bar
     QString partSizeText(size_t part) const;            // size of one part, empty when it has no triangles
     void updateOverallInfo();                            // info_ = infoBase_ + the size of the whole model (single plate only)
@@ -77,6 +71,11 @@ private:
     void updateLoadCard();                               // progress card while a file loads (timer)
     void cancelLoad();                                   // Cancel button / Esc while loading
     void browseFolder(int step);  // opens the next (+1) or previous (-1) model file in the current file's folder
+    // Background part (Settings > Background Part, key B): a second model always shown with the open one.
+    void loadBackground();        // (re)reads the file set in the settings on a background thread; none set: removes it
+    void onBackgroundLoaded(std::shared_ptr<Model> model, const QString& path, const QString& error, int id);
+    void toggleBackground();      // key B: show / hide it
+    void useAsBackground();       // top bar menu: the open file becomes the background part
     void rememberRecent(const QString& path);
     void showRecentMenu();
     void openRecent(const QString& path);
@@ -85,17 +84,12 @@ private:
     QString previousZipEntry_;  // the same for previousFile_
     QString sourceFile_;        // the file the shown model was read from (for a zip: the unpacked copy)
     QString pendingZip_, pendingEntry_;  // a zip model chosen while another load ran, opened when it ends
-#endif
     QString shownName(const QString& path) const;  // file name for the top bar ("parts.zip › bracket.stp" for a zip)
     void layoutOverlays();
     void setStatus(const QString& text);  // text of the status bar at the bottom of the window
     void refreshIcons();
     void setBtnIcon(QToolButton* b, const QString& name);
     void buildTree();
-#ifndef CADSCOUT_LITE
-    void updateTreeAvailability();  // hides the tree and disables its button for one-object formats
-    bool treeWasOpen_ = true;       // the user's tree choice, restored when a multi-object file is opened
-#endif
     // source: the file that was read (for a zip: the unpacked copy); skipped: zip side files that could not be unpacked.
     void onLoaded(std::shared_ptr<Model> model, const QString& path, const QString& error, bool keepView,
                   const QString& source, int skipped);
@@ -123,6 +117,12 @@ private:
     std::shared_ptr<LoadProgress> progress_;  // stage, fraction and cancel flag of the running load
     QString screenshotPath_;
     bool keepViewNext_ = false;  // the next load is a reload of the open file: keep the camera
+    bool keepCameraNext_ = false;  // the next load is another file opened with the arrow keys: keep the camera
+    bool loadKeepsCamera_ = false;  // the running load keeps the camera (keepCameraNext_ when it started)
+    bool keepCameraBrowse_ = true;  // Settings > General: the arrow keys keep the camera angle
+    std::vector<QPointer<QThread>> refLoaders_;   // background part loads (an old one may still be finishing)
+    std::shared_ptr<LoadProgress> refProgress_;  // the newest background part load (cancelled by a newer one)
+    int refLoadId_ = 0;                          // only the newest background part load is used
     QString info_;
     QString currentFile_;
     QString previousFile_;  // the file shown before a load started: back to it when the load is cancelled or fails
@@ -136,7 +136,6 @@ private:
     std::vector<QWidget*> grips_;
     bool closeHover_ = false;
     bool dragPending_ = false;
-#ifdef CADSCOUT_LITE
     QToolButton* perspBtn_ = nullptr;
     QToolButton* recentBtn_ = nullptr;  // small arrow next to Open: list of recent files
     bool arrowKeys_ = true;             // Left/Right open the previous/next file (Settings > General)
@@ -161,7 +160,6 @@ private:
     qint64 startSize_ = -1;  // size and time of the file when the running load started (what it reads)
     QDateTime startTime_;
     int missingChecks_ = 0;
-#endif
     QPoint clickPoint_;
     bool hasClick_ = false;
 };

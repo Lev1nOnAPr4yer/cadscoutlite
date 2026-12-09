@@ -58,63 +58,37 @@ set(CADSCOUT_SOURCES
   resources/logo.qrc
 )
 
-function(add_cadscout target output_name)
-  add_executable(${target} WIN32 ${CADSCOUT_SOURCES})
-  set_target_properties(${target} PROPERTIES OUTPUT_NAME "${output_name}")
-  target_include_directories(${target} PRIVATE src)
-  target_compile_definitions(${target} PRIVATE CADSCOUT_VERSION="${CADSCOUT_VERSION}")
-  target_link_libraries(${target} PRIVATE
-    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets Qt6::Svg
-    TKernel TKMath TKG3d TKGeomBase TKBRep TKTopAlgo TKMesh
-    TKXSBase TKXCAF TKLCAF TKCAF TKCDF TKDE TKDESTEP TKShHealing
-    TKDEIGES TKDESTL TKDEOBJ TKDEVRML TKDEGLTF TKRWMesh
-    ZLIB::ZLIB
-  )
-  if(MSVC)
-    target_compile_options(${target} PRIVATE /utf-8 /MP)
-  endif()
-endfunction()
-
-add_cadscout(CADscout CADscoutFull)
-add_cadscout(CADscoutLite CADscoutLite)
-# Each edition has its own program icon (the .ico files are made from resources/logo/app-icon-*.png).
-target_sources(CADscout PRIVATE resources/app-full.rc)
-target_sources(CADscoutLite PRIVATE resources/app-lite.rc)
-target_compile_definitions(CADscoutLite PRIVATE CADSCOUT_LITE)
-
-# Explorer right-click entry "View with CADscout" (part of the Lite Store package, see msix/AppxManifest.xml). A small DLL
-# without Qt; the C++ runtime is linked in, so it needs no extra files.
-add_library(CADscoutLiteMenu SHARED src/contextmenu/ContextMenu.cpp src/contextmenu/ContextMenu.def)
-set_target_properties(CADscoutLiteMenu PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded")
-target_link_libraries(CADscoutLiteMenu PRIVATE ole32 shell32 shlwapi runtimeobject)
+add_executable(CADscoutLite WIN32 ${CADSCOUT_SOURCES} resources/app-lite.rc)
+target_include_directories(CADscoutLite PRIVATE src)
+target_compile_definitions(CADscoutLite PRIVATE CADSCOUT_VERSION="${CADSCOUT_VERSION}")
+target_link_libraries(CADscoutLite PRIVATE
+  Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets Qt6::Svg
+  TKernel TKMath TKG3d TKGeomBase TKBRep TKTopAlgo TKMesh
+  TKXSBase TKXCAF TKLCAF TKCAF TKCDF TKDE TKDESTEP TKShHealing
+  TKDEIGES TKDESTL TKDEOBJ TKDEVRML TKDEGLTF TKRWMesh
+  ZLIB::ZLIB
+)
 if(MSVC)
-  target_compile_options(CADscoutLiteMenu PRIVATE /utf-8)
+  target_compile_options(CADscoutLite PRIVATE /utf-8 /MP)
 endif()
 
-add_executable(make_sample tools/make_sample.cpp)
-target_link_libraries(make_sample PRIVATE
-  TKernel TKMath TKG3d TKGeomBase TKBRep TKTopAlgo TKPrim TKBO TKMesh TKXSBase TKXCAF TKLCAF TKCAF TKCDF TKDE TKDESTEP TKDEIGES TKDESTL TKRWMesh TKShHealing)
-
-# Qt platform plugin must sit next to each exe in platforms/.
+# Qt platform plugin must sit next to the exe in platforms/.
 find_file(QWINDOWS_PLUGIN qwindows.dll
   PATHS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/Qt6/plugins/platforms"
   NO_DEFAULT_PATH)
 if(QWINDOWS_PLUGIN)
-  foreach(viewer_target IN ITEMS CADscout CADscoutLite)
-    add_custom_command(TARGET ${viewer_target} POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${viewer_target}>/platforms"
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${QWINDOWS_PLUGIN}" "$<TARGET_FILE_DIR:${viewer_target}>/platforms/")
-  endforeach()
-
+  add_custom_command(TARGET CADscoutLite POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:CADscoutLite>/platforms"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${QWINDOWS_PLUGIN}" "$<TARGET_FILE_DIR:CADscoutLite>/platforms/")
   install(FILES "${QWINDOWS_PLUGIN}" DESTINATION platforms COMPONENT Lite)
-  install(FILES "${QWINDOWS_PLUGIN}" DESTINATION platforms COMPONENT Full)
+else()
+  message(WARNING "qwindows.dll not found: the installed program will not start without platforms/qwindows.dll")
 endif()
 
 install(TARGETS CADscoutLite
   RUNTIME_DEPENDENCY_SET CADscoutLiteRuntime
   RUNTIME DESTINATION . COMPONENT Lite
 )
-install(TARGETS CADscoutLiteMenu RUNTIME DESTINATION . COMPONENT Lite)
 install(RUNTIME_DEPENDENCY_SET CADscoutLiteRuntime
   DIRECTORIES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin"
   PRE_EXCLUDE_REGEXES
@@ -127,22 +101,11 @@ install(RUNTIME_DEPENDENCY_SET CADscoutLiteRuntime
   RUNTIME DESTINATION . COMPONENT Lite
 )
 
-install(TARGETS CADscout
-  RUNTIME_DEPENDENCY_SET CADscoutFullRuntime
-  RUNTIME DESTINATION . COMPONENT Full
-)
-install(RUNTIME_DEPENDENCY_SET CADscoutFullRuntime
-  DIRECTORIES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin"
-  PRE_EXCLUDE_REGEXES
-    "api-ms-.*" "ext-ms-.*"
-    ".*azureattestmanager\\.dll" ".*azureattestnormal\\.dll" ".*hvsifiletrust\\.dll"
-    ".*pdmutilities\\.dll" ".*wpaxholder\\.dll"
-  POST_EXCLUDE_REGEXES
-    ".*/[Ww][Ii][Nn][Dd][Oo][Ww][Ss]/[Ss][Yy][Ss][Tt][Ee][Mm]32/.*"
-    ".*/[Ww][Ii][Nn][Dd][Oo][Ww][Ss]/[Ss][Yy][Ss][Ww][Oo][Ww]64/.*"
-  RUNTIME DESTINATION . COMPONENT Full
-)
+# The Microsoft C++ runtime (msvcp140.dll, vcruntime140.dll, ...) goes next to the exe, so the program also starts on
+# PCs without the Visual C++ Redistributable.
+set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION .)
+set(CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT Lite)
+include(InstallRequiredSystemLibraries)
 
-# License and third-party notices travel with both editions (also embedded in the app, see resources/legal.qrc).
+# License and third-party notices travel with the program (also embedded in the app, see resources/legal.qrc).
 install(FILES LICENSE THIRD-PARTY-NOTICES.txt DESTINATION . COMPONENT Lite)
-install(FILES LICENSE THIRD-PARTY-NOTICES.txt DESTINATION . COMPONENT Full)

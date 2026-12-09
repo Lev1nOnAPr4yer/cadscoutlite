@@ -1,0 +1,113 @@
+# Builds CADscout Lite for Windows on every push to main (or by hand: Actions > Build CADscout Lite > Run workflow).
+# The result is a zip with CADscoutLite.exe and every file it needs:
+#   - under the run's "Artifacts" (Actions tab), and
+#   - on the Releases page as "Latest build" (rebuilt on every push to main).
+# The first run builds Qt and OpenCASCADE from source (about 1-2 hours); later runs reuse them and take a few minutes.
+name: Build CADscout Lite
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write  # to update the "Latest build" release
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # vcpkg version used for Qt and OpenCASCADE (pinned, so every build uses the same library versions).
+  VCPKG_COMMIT: 2e873fa0a7685804126a8de40866dc8643f5a4aa
+  VCPKG_ROOT: C:\vcpkg-pinned
+  VCPKG_DEFAULT_BINARY_CACHE: C:\vcpkg-binary-cache
+  VCPKG_TRIPLET: x64-windows-release
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get vcpkg
+        shell: pwsh
+        run: |
+          git clone --filter=blob:none https://github.com/microsoft/vcpkg $env:VCPKG_ROOT
+          git -C $env:VCPKG_ROOT checkout $env:VCPKG_COMMIT
+          & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+
+      - name: Restore built libraries
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\vcpkg-binary-cache
+          key: vcpkg-${{ env.VCPKG_COMMIT }}-${{ env.VCPKG_TRIPLET }}-${{ github.run_id }}
+          restore-keys: vcpkg-${{ env.VCPKG_COMMIT }}-${{ env.VCPKG_TRIPLET }}-
+
+      - name: Count cached libraries
+        id: before
+        shell: pwsh
+        run: "\"count=$((Get-ChildItem $env:VCPKG_DEFAULT_BINARY_CACHE -Recurse -File).Count)\" >> $env:GITHUB_OUTPUT"
+
+      - name: Configure (builds Qt and OpenCASCADE the first time)
+        shell: pwsh
+        run: >
+          cmake -S . -B build -A x64
+          "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+          "-DVCPKG_TARGET_TRIPLET=$env:VCPKG_TRIPLET"
+          "-DVCPKG_OVERLAY_TRIPLETS=${{ github.workspace }}/ci/triplets"
+          -DVCPKG_INSTALL_OPTIONS=--clean-after-build
+
+      # Saved when vcpkg built something new, even when a later step fails, so a long library build is never done twice.
+      - name: Count built libraries
+        id: after
+        if: always()
+        shell: pwsh
+        run: "\"count=$((Get-ChildItem $env:VCPKG_DEFAULT_BINARY_CACHE -Recurse -File).Count)\" >> $env:GITHUB_OUTPUT"
+
+      - name: Save built libraries
+        if: always() && steps.after.outputs.count != steps.before.outputs.count
+        uses: actions/cache/save@v4
+        with:
+          path: C:\vcpkg-binary-cache
+          key: vcpkg-${{ env.VCPKG_COMMIT }}-${{ env.VCPKG_TRIPLET }}-${{ github.run_id }}
+
+      - name: Show the vcpkg build logs (only when configuring failed)
+        if: failure()
+        shell: pwsh
+        run: Get-ChildItem "$env:VCPKG_ROOT\buildtrees" -Recurse -Filter "*-err.log" -ErrorAction SilentlyContinue | ForEach-Object { "==== $($_.FullName)"; Get-Content $_.FullName -Tail 60 }
+
+      - name: Build
+        run: cmake --build build --config Release --target CADscoutLite
+
+      - name: Collect the program and its DLLs
+        shell: pwsh
+        run: |
+          cmake --install build --config Release --prefix build/package/CADscoutLite --component Lite
+          $version = Get-Content build/version.txt
+          "VERSION=$version" >> $env:GITHUB_ENV
+          Get-ChildItem build/package/CADscoutLite -Recurse | Select-Object -ExpandProperty FullName
+          if (-not (Test-Path build/package/CADscoutLite/CADscoutLite.exe)) { throw "CADscoutLite.exe is missing" }
+          if (-not (Test-Path build/package/CADscoutLite/platforms/qwindows.dll)) { throw "platforms/qwindows.dll is missing" }
+          Compress-Archive -Path build/package/CADscoutLite -DestinationPath "build/CADscoutLite-$version-windows.zip"
+
+      - name: Upload the zip (Actions > this run > Artifacts)
+        uses: actions/upload-artifact@v4
+        with:
+          name: CADscoutLite-${{ env.VERSION }}-windows
+          path: build/package/CADscoutLite
+
+      - name: Update the "Latest build" release
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --cleanup-tag --yes 2>$null
+          $global:LASTEXITCODE = 0
+          gh release create latest "build/CADscoutLite-$env:VERSION-windows.zip" --target $env:GITHUB_SHA `
+            --title "Latest build (CADscout Lite $env:VERSION)" `
+            --notes "Built automatically from the newest commit on main ($env:GITHUB_SHA). Download the zip, unpack it anywhere and run CADscoutLite.exe." `
+            --latest
