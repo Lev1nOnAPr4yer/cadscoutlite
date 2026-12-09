@@ -677,6 +677,13 @@ void SettingsDialog::buildBackgroundItems(int cat) {
     refOpacity_->setSingleStep(5);
     refOpacity_->setPageStep(10);
     refOpacity_->setFixedWidth(260);
+    refOpacity_->setCursor(Qt::PointingHandCursor);
+    // Thin rounded track and a round handle, like the app's other controls (ModernStyle.h has no slider look).
+    refOpacity_->setStyleSheet(
+        "QSlider::groove:horizontal{height:4px;border-radius:2px;background:palette(mid);}"
+        "QSlider::sub-page:horizontal{height:4px;border-radius:2px;background:palette(highlight);}"
+        "QSlider::handle:horizontal{width:16px;height:16px;margin:-6px 0;border-radius:8px;background:palette(highlight);}"
+        "QSlider::handle:horizontal:hover{background:palette(highlight);border:2px solid palette(midlight);}");
     refOpacity_->setValue(std::clamp(QSettings().value("background/opacity", 40).toInt(), 5, 100));
     auto* value = new QLabel;
     value->setMinimumWidth(48);
