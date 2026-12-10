@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <QWheelEvent>
 #include <algorithm>
+#include <limits>
 #include <cmath>
 #include <map>
 
@@ -302,6 +303,8 @@ void Viewport::setModel(std::shared_ptr<Model> model, bool keepView, bool keepCa
     const size_t count = model_ ? model_->parts.size() : 0;
     hidden_.assign(count, char(0));
     hiddenWasTransparent_.assign(count, char(0));
+    partCenters_.assign(count, QVector3D());
+    partCenterKnown_.assign(count, char(0));
     hiddenCount_ = 0;
     transparentCount_ = 0;
     std::map<std::string, size_t> used;  // parts with the same name take the old states in turn
@@ -765,15 +768,37 @@ void Viewport::drawRefMeshes(const QMatrix4x4& mvp, const QMatrix4x4& view, RefP
     meshProg_.release();
 }
 
+QVector3D Viewport::partCenter(size_t part) {
+    if (!model_ || part >= model_->parts.size() || part >= partCenters_.size()) return target_;
+    if (partCenterKnown_[part]) return partCenters_[part];
+    constexpr float kInf = std::numeric_limits<float>::infinity();
+    QVector3D lo(kInf, kInf, kInf), hi(-kInf, -kInf, -kInf);
+    for (const PartRange& r : model_->parts[part].ranges) {
+        if (r.batch < 0 || size_t(r.batch) >= model_->batches.size()) continue;
+        const MeshBatch& b = model_->batches[size_t(r.batch)];
+        for (uint32_t i = r.start; i < r.start + r.count && i < b.indices.size(); ++i) {
+            const size_t v = size_t(b.indices[i]) * 6;  // position xyz, normal xyz
+            if (v + 2 >= b.vertices.size()) continue;
+            const QVector3D q(b.vertices[v], b.vertices[v + 1], b.vertices[v + 2]);
+            lo = QVector3D(std::min(lo.x(), q.x()), std::min(lo.y(), q.y()), std::min(lo.z(), q.z()));
+            hi = QVector3D(std::max(hi.x(), q.x()), std::max(hi.y(), q.y()), std::max(hi.z(), q.z()));
+        }
+    }
+    partCenters_[part] = lo.x() <= hi.x() ? (lo + hi) * 0.5f : target_;
+    partCenterKnown_[part] = 1;
+    return partCenters_[part];
+}
+
 void Viewport::drawEdges(EdgeSet set) {
     edgeVao_.bind();
-    if ((hiddenCount_ == 0 && set == EdgeSet::All) || !model_) {
+    if ((hiddenCount_ == 0 && transparentCount_ == 0 && set == EdgeSet::All) || !model_) {
         glDrawArrays(GL_LINES, 0, edgeVertexCount_);
     } else {
         for (size_t i = 0; i < model_->parts.size(); ++i) {
             const Part& p = model_->parts[i];
             if (p.edgeCount == 0 || (i < hidden_.size() && hidden_[i] == 1)) continue;
             const bool lines = p.ranges.empty();  // a part made of lines only (2D drawing in a DXF)
+            if (!lines && i < hidden_.size() && hidden_[i] == 2) continue;  // drawn with the see-through parts
             if ((set == EdgeSet::SurfaceEdges && lines) || (set == EdgeSet::LinesOnly && !lines)) continue;
             glDrawArrays(GL_LINES, GLint(p.edgeFirst), GLsizei(p.edgeCount));
         }
@@ -891,29 +916,26 @@ void Viewport::renderScene() {
             }
         }
     };
-    // The background parts' edges (a part without surfaces shows its lines even with edges off, or with its own edges
-    // switched off). See-through parts' edges fade with the part's opacity.
-    auto drawRefEdges = [&](RefPass pass) {
+    // One background part's edges (a part without surfaces shows its lines even with edges off, or with its own edges
+    // switched off).
+    auto drawOneRefEdges = [&](RefMesh& r, float alpha) {
+        if (r.edgeCount == 0 || (!r.gpu.empty() && (!showEdges_ || !r.edges))) return;
         lineProg_.bind();
         const QVector3D edgeColor = dark_ ? QVector3D(0.02f, 0.02f, 0.03f) : QVector3D(0.08f, 0.08f, 0.10f);
         const QVector3D lineColor = dark_ && !transparentExport_ ? QVector3D(0.86f, 0.89f, 0.95f) : QVector3D(0.10f, 0.12f, 0.16f);
-        for (auto& r : refs_) {
-            const float a = refAlpha(*r);
-            const bool solid = a >= 0.995f;
-            if ((pass == RefPass::Solid && !solid) || (pass == RefPass::SeeThrough && solid)) continue;
-            if (r->edgeCount == 0 || (!r->gpu.empty() && (!showEdges_ || !r->edges))) continue;
-            lineProg_.setUniformValue("uAlpha", pass == RefPass::SeeThrough ? a : 1.f);
-            lineProg_.setUniformValue("uColor", r->gpu.empty() ? lineColor : edgeColor);
-            thickLines([&] {
-                r->edgeVao.bind();
-                glDrawArrays(GL_LINES, 0, r->edgeCount);
-                r->edgeVao.release();
-            });
-        }
+        lineProg_.setUniformValue("uAlpha", alpha);
+        lineProg_.setUniformValue("uColor", r.gpu.empty() ? lineColor : edgeColor);
+        thickLines([&] {
+            r.edgeVao.bind();
+            glDrawArrays(GL_LINES, 0, r.edgeCount);
+            r.edgeVao.release();
+        });
         lineProg_.setUniformValue("uAlpha", 1.f);
         lineProg_.release();
     };
-    if (refSolid) drawRefEdges(RefPass::Solid);
+    if (refSolid)
+        for (auto& r : refs_)
+            if (refAlpha(*r) >= 0.995f) drawOneRefEdges(*r, 1.f);
     if ((showEdges_ || linesOnly || freeLines) && edgeVertexCount_ > 0) {
         lineProg_.bind();
         // Edges are dark outlines on the surfaces; drawing lines have no surfaces, so they take the contrasting colour.
@@ -935,31 +957,99 @@ void Viewport::renderScene() {
         lineProg_.release();
     }
 
-    // A see-through background part: blended over what is behind it without hiding it (no depth writes), so the open
-    // model stays visible inside and behind it.
-    if (refSeeThrough) {
-        glEnable(GL_BLEND);
-        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-        glDepthMask(GL_FALSE);
-        drawRefMeshes(mvp, view, RefPass::SeeThrough);
-        drawRefEdges(RefPass::SeeThrough);
-        glDepthMask(GL_TRUE);
-        glDisable(GL_BLEND);
-    }
+    // The print plates before the see-through parts, so that these tint them like everything else behind them.
+    if (!transparentExport_) drawPlates(mvp);
 
-    // Transparent parts last: they blend over what is behind them without hiding it (no depth writes).
-    if (transparentCount_ > 0) {
+    // See-through parts (background parts below 100 % and the open model's transparent parts) look like tinted glass:
+    // drawn from the farthest to the nearest, each shows only its front skin and the edges on that skin, and tints
+    // everything already drawn behind it (the open model, other parts and their edges).
+    struct Glass {
+        RefMesh* ref;  // a background part, or nullptr for the open model's part below
+        int part;
+        float z;       // depth of its middle in view space (more negative = farther away)
+    };
+    std::vector<Glass> glass;
+    if (refSeeThrough)
+        for (auto& r : refs_) {
+            if (refAlpha(*r) >= 0.995f || !r->model) continue;
+            const Model& m = *r->model;
+            const QVector3D c((m.boundsMin[0] + m.boundsMax[0]) * 0.5f, (m.boundsMin[1] + m.boundsMax[1]) * 0.5f,
+                              (m.boundsMin[2] + m.boundsMax[2]) * 0.5f);
+            glass.push_back({r.get(), -1, view.map(c).z()});
+        }
+    if (transparentCount_ > 0 && model_)
+        for (size_t i = 0; i < model_->parts.size() && i < hidden_.size(); ++i)
+            if (hidden_[i] == 2 && !model_->parts[i].ranges.empty())
+                glass.push_back({nullptr, int(i), view.map(partCenter(i)).z()});
+    std::stable_sort(glass.begin(), glass.end(), [](const Glass& a, const Glass& b) { return a.z < b.z; });
+    if (!glass.empty()) {
         glEnable(GL_BLEND);
         // Colour blends by the part's opacity; the picture's own alpha is combined the "over" way, so the snapshot with a
         // transparent background gets correct (premultiplied) pixels and solid parts behind stay fully opaque.
         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-        glDepthMask(GL_FALSE);
-        drawMeshes(mvp, view, true);
+        const QVector3D edgeColor = dark_ ? QVector3D(0.02f, 0.02f, 0.03f) : QVector3D(0.08f, 0.08f, 0.10f);
+        for (const Glass& g : glass) {
+            const float alpha = g.ref ? refAlpha(*g.ref) : 0.25f;
+            auto surfaces = [&] {
+                meshProg_.bind();
+                meshProg_.setUniformValue("uMvp", mvp);
+                meshProg_.setUniformValue("uNormalMat", view.normalMatrix());
+                meshProg_.setUniformValue("uAlpha", alpha);
+                if (g.ref) {
+                    for (auto& b : g.ref->gpu) {
+                        meshProg_.setUniformValue("uColor", b->color);
+                        b->vao.bind();
+                        glDrawElements(GL_TRIANGLES, b->indexCount, GL_UNSIGNED_INT, nullptr);
+                        b->vao.release();
+                    }
+                } else {
+                    for (const PartRange& r : model_->parts[size_t(g.part)].ranges) {
+                        GpuBatch& b = *gpu_[size_t(r.batch)];
+                        meshProg_.setUniformValue("uColor", b.color);
+                        b.vao.bind();
+                        glDrawElements(GL_TRIANGLES, int(r.count), GL_UNSIGNED_INT,
+                                       reinterpret_cast<void*>(uintptr_t(r.start) * sizeof(uint32_t)));
+                        b.vao.release();
+                    }
+                }
+                meshProg_.setUniformValue("uAlpha", 1.f);
+                meshProg_.release();
+            };
+            // 1. Only the depth of the part's front skin (no colour yet).
+            glEnable(GL_POLYGON_OFFSET_FILL);
+            glPolygonOffset(1.f, 1.f);
+            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            glDepthMask(GL_TRUE);
+            surfaces();
+            // 2. Its colour, on that front skin only: the back and inner faces lie behind it and are left out.
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            glDepthMask(GL_FALSE);
+            glDepthFunc(GL_LEQUAL);
+            surfaces();
+            glDepthFunc(GL_LESS);
+            glDisable(GL_POLYGON_OFFSET_FILL);
+            // 3. Its edges: only those on the front skin pass, the ones on the far side are behind it.
+            if (g.ref) {
+                drawOneRefEdges(*g.ref, alpha);
+            } else if (showEdges_) {
+                const Part& p = model_->parts[size_t(g.part)];
+                if (p.edgeCount > 0) {
+                    lineProg_.bind();
+                    lineProg_.setUniformValue("uColor", edgeColor);
+                    lineProg_.setUniformValue("uAlpha", 0.75f);
+                    thickLines([&] {
+                        edgeVao_.bind();
+                        glDrawArrays(GL_LINES, GLint(p.edgeFirst), GLsizei(p.edgeCount));
+                        edgeVao_.release();
+                    });
+                    lineProg_.setUniformValue("uAlpha", 1.f);
+                    lineProg_.release();
+                }
+            }
+        }
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
     }
-
-    if (!transparentExport_) drawPlates(mvp);
 }
 
 QVector3D Viewport::unproject(const QPoint& pos, float ndcZ) const {

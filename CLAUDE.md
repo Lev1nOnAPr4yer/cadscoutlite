@@ -215,7 +215,7 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
   Make Transparent / Make Solid, Show All, Make All Solid (`Viewport::contextRequested`, `setPartHidden`, `showOnlyPart`, `showAllParts`,
   `setPartTransparent`, `makeAllSolid`; per-part state in `Viewport::hidden_`: 0 solid, 1 hidden, 2 transparent). Hidden parts are not
   drawn, picked or copied; their edges are skipped through `Part::edgeFirst/edgeCount`. Transparent parts are drawn last at 25 %
-  opacity without writing depth; clicks (left and right) pass through them to the solid parts behind. Only where no
+  opacity as "glass" (see See-through drawing); clicks (left and right) pass through them to the solid parts behind. Only where no
   solid part is behind does a right click reach the transparent part itself (`pickPoint(..., includeTransparent)`), and
   the menu then offers "Make Solid" instead of "Make Transparent" (a version where the right click always hit the
   transparent part was rejected: the parts behind could no longer be right-clicked). A global X-ray (all parts, X key) existed
@@ -281,8 +281,8 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
      file and background parts) are read without the read lock, so they load in parallel; only real file reads go one after
      the other (`lockReading`, a mutex in `MainWindow.cpp`, because the CAD readers keep global settings); cache saves share
      one mutex (`g_saving`). `Viewport::setBackgroundModels` keeps one `RefMesh` (own GPU buffers) per model and reuses the
-     ones already uploaded. Parts at 100 % are drawn like solid parts (and block clicks to parts behind them); parts below 100 %
-     after the solid parts and edges, blended, without depth writes, edges at the part's own opacity (1.5x before 0.9.0). Never selectable, but their
+     ones already uploaded. Parts at 100 % are drawn like solid parts (and block clicks to parts behind them); parts below 100 % are
+     drawn as "glass" (see below), edges at the part's own opacity (1.5x before 0.9.0). Never selectable, but their
      surfaces count for the orbit pivot and wheel zoom (`pickPoint` without part). Clip planes and the zoom limits use the
      sphere around the open model and all background parts (`sceneSphere`); Fit only fits the open model (the background
      parts when nothing is open). Drawn in their files' own coordinates (no offset). Included in snapshots. Background files
@@ -313,5 +313,14 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
   empty folders. That list is written by the last `install(CODE ...)` rule in `CMakeLists.txt` (keep it last); without it
   (unpackaged build) the folder is left and the user is told to delete it. The app then quits without saving anything
   (`uninstalling_`; late load results are ignored). Not tested on a real PC yet.
+- See-through drawing ("glass", 0.9.2, user request: a see-through part showed all its own edges and every edge behind it
+  undimmed, which looked unnatural): background parts below 100 % and the open model's "Make Transparent" parts (25 %) are
+  drawn last in `renderScene`, sorted farthest first by the view depth of their middle (background: model bounds; parts:
+  `partCenter`, worked out once per part). Each one: 1) writes only the depth of its front skin (colour mask off),
+  2) blends its colour where the depth equals that skin (so back/inner faces are left out), 3) draws its edges depth-tested
+  against that skin (back edges vanish; open-model transparent parts' edges at 75 %). So everything behind it, edges
+  included, is tinted by it. `drawEdges` skips transparent parts with surfaces. Print plates are drawn before the glass.
+  Limit: the inside of a see-through part itself is no longer visible through its front wall. Checked here with a Linux test
+  build under Xvfb (boxes), not yet by the user.
 - "Drop a 3D model here" (`hint_`, `MainWindow::updateHint`) only shows on an empty view: not while loading and not while
   background parts are shown.

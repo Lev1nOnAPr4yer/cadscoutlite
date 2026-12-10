@@ -124,7 +124,10 @@ private:
     void drawMeshes(const QMatrix4x4& mvp, const QMatrix4x4& view, bool transparentPass = false);
     // Which lines drawEdges draws: all, only the outlines of surfaces, or only drawing lines (parts without surfaces).
     enum class EdgeSet { All, SurfaceEdges, LinesOnly };
-    void drawEdges(EdgeSet set = EdgeSet::All);  // skips hidden parts' lines
+    void drawEdges(EdgeSet set = EdgeSet::All);  // skips hidden parts' lines and transparent parts' edges
+    QVector3D partCenter(size_t part);  // middle of a part's box (worked out once, for sorting see-through parts)
+    std::vector<QVector3D> partCenters_;
+    std::vector<char> partCenterKnown_;
 
     // Background parts (see setBackgroundModels), each with its own graphics card buffers.
     struct RefMesh {
