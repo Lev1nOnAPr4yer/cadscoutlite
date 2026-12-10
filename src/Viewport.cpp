@@ -73,21 +73,26 @@ void main() { fragColor = vec4(mix(uTop, uBottom, clamp(vT, 0.0, 1.0)), 1.0); }
 // the ones behind it. The pictures hold premultiplied colour, so the result is laid over the scene with (1, 1 - alpha).
 const char* kGlassFrag = R"(#version 330 core
 uniform int uCount;
+uniform ivec4 uRect[7];  // the screen area of each picture (x0, y0, x1, y1); outside it the picture is empty
 uniform sampler2D uC0, uC1, uC2, uC3, uC4, uC5, uC6;
 uniform sampler2D uD0, uD1, uD2, uD3, uD4, uD5, uD6;
 out vec4 fragColor;
+bool inside(int k, ivec2 p) {
+    return k < uCount && p.x >= uRect[k].x && p.y >= uRect[k].y && p.x < uRect[k].z && p.y < uRect[k].w;
+}
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec4 c[7];
     float d[7];
-    c[0] = texelFetch(uC0, p, 0); d[0] = texelFetch(uD0, p, 0).r;
-    c[1] = texelFetch(uC1, p, 0); d[1] = texelFetch(uD1, p, 0).r;
-    c[2] = texelFetch(uC2, p, 0); d[2] = texelFetch(uD2, p, 0).r;
-    c[3] = texelFetch(uC3, p, 0); d[3] = texelFetch(uD3, p, 0).r;
-    c[4] = texelFetch(uC4, p, 0); d[4] = texelFetch(uD4, p, 0).r;
-    c[5] = texelFetch(uC5, p, 0); d[5] = texelFetch(uD5, p, 0).r;
-    c[6] = texelFetch(uC6, p, 0); d[6] = texelFetch(uD6, p, 0).r;
-    int n = min(uCount, 7);
+    int n = 0;
+    if (inside(0, p)) { c[n] = texelFetch(uC0, p, 0); d[n] = texelFetch(uD0, p, 0).r; if (c[n].a > 0.0) ++n; }
+    if (inside(1, p)) { c[n] = texelFetch(uC1, p, 0); d[n] = texelFetch(uD1, p, 0).r; if (c[n].a > 0.0) ++n; }
+    if (inside(2, p)) { c[n] = texelFetch(uC2, p, 0); d[n] = texelFetch(uD2, p, 0).r; if (c[n].a > 0.0) ++n; }
+    if (inside(3, p)) { c[n] = texelFetch(uC3, p, 0); d[n] = texelFetch(uD3, p, 0).r; if (c[n].a > 0.0) ++n; }
+    if (inside(4, p)) { c[n] = texelFetch(uC4, p, 0); d[n] = texelFetch(uD4, p, 0).r; if (c[n].a > 0.0) ++n; }
+    if (inside(5, p)) { c[n] = texelFetch(uC5, p, 0); d[n] = texelFetch(uD5, p, 0).r; if (c[n].a > 0.0) ++n; }
+    if (inside(6, p)) { c[n] = texelFetch(uC6, p, 0); d[n] = texelFetch(uD6, p, 0).r; if (c[n].a > 0.0) ++n; }
+    if (n == 0) discard;
     for (int i = 1; i < n; ++i) {  // farthest (largest depth) first
         vec4 ci = c[i];
         float di = d[i];
@@ -102,7 +107,6 @@ void main() {
     }
     vec4 acc = vec4(0.0);
     for (int i = 0; i < n; ++i) acc = c[i] + acc * (1.0 - c[i].a);
-    if (acc.a <= 0.0) discard;
     fragColor = acc;
 }
 )";
@@ -1062,7 +1066,9 @@ void Viewport::renderScene() {
         };
         // One see-through part, into the framebuffer that is bound: 1) the depth of its front skin only, 2) its colour
         // on that skin (the back and inner faces lie behind it and are left out), 3) the edges on that skin.
-        auto drawItem = [&](const Glass& g, bool frontSkin) {
+        // singlePass (into an empty picture of its own): one drawing that keeps only the nearest surface's colour, stored
+        // premultiplied, instead of a depth drawing followed by a colour drawing.
+        auto drawItem = [&](const Glass& g, bool frontSkin, bool singlePass = false) {
             const float alpha = g.ref ? refAlpha(*g.ref) : 0.25f;
             auto surfaces = [&] {
                 meshProg_.bind();
@@ -1091,16 +1097,24 @@ void Viewport::renderScene() {
             };
             glEnable(GL_POLYGON_OFFSET_FILL);
             glPolygonOffset(1.f, 1.f);
-            if (frontSkin) {
-                glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            if (singlePass) {
+                glBlendFuncSeparate(GL_SRC_ALPHA, GL_ZERO, GL_ONE, GL_ZERO);  // replace: the nearest surface wins
                 glDepthMask(GL_TRUE);
                 surfaces();
+                glDepthMask(GL_FALSE);
+                glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            } else {
+                if (frontSkin) {
+                    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+                    glDepthMask(GL_TRUE);
+                    surfaces();
+                }
+                glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+                glDepthMask(GL_FALSE);
+                glDepthFunc(GL_LEQUAL);
+                surfaces();
+                glDepthFunc(GL_LESS);
             }
-            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-            glDepthMask(GL_FALSE);
-            glDepthFunc(GL_LEQUAL);
-            surfaces();
-            glDepthFunc(GL_LESS);
             glDisable(GL_POLYGON_OFFSET_FILL);
             if (g.ref) {
                 drawOneRefEdges(*g.ref, alpha);
@@ -1121,8 +1135,35 @@ void Viewport::renderScene() {
             }
         };
 
+        // The screen area (framebuffer pixels x0, y0, x1, y1) a see-through part can cover: its box, projected.
+        auto screenRect = [&](const Glass& g) {
+            QVector3D lo, hi;
+            if (g.ref) {
+                const Model& m = *g.ref->model;
+                lo = QVector3D(m.boundsMin[0], m.boundsMin[1], m.boundsMin[2]);
+                hi = QVector3D(m.boundsMax[0], m.boundsMax[1], m.boundsMax[2]);
+            } else if (!partBox(size_t(g.part), lo, hi)) {
+                return std::array<int, 4>{x0, y0, x1, y1};
+            }
+            float ax = 1e9f, ay = 1e9f, bx = -1e9f, by = -1e9f;
+            for (int c = 0; c < 8; ++c) {
+                const QVector4D q = mvp * QVector4D(c & 1 ? hi.x() : lo.x(), c & 2 ? hi.y() : lo.y(), c & 4 ? hi.z() : lo.z(), 1.f);
+                if (q.w() <= 1e-6f) return std::array<int, 4>{x0, y0, x1, y1};  // reaches behind the camera
+                ax = std::min(ax, q.x() / q.w());
+                bx = std::max(bx, q.x() / q.w());
+                ay = std::min(ay, q.y() / q.w());
+                by = std::max(by, q.y() / q.w());
+            }
+            const int pad = 2 + exportEdgeWidth_;  // thick snapshot lines reach a little further
+            auto px = [&](float ndc, int from, int size) { return from + int(std::floor((ndc * 0.5f + 0.5f) * float(size))); };
+            return std::array<int, 4>{std::clamp(px(ax, vp[0], vp[2]) - pad, x0, x1), std::clamp(px(ay, vp[1], vp[3]) - pad, y0, y1),
+                                      std::clamp(px(bx, vp[0], vp[2]) + pad + 1, x0, x1),
+                                      std::clamp(px(by, vp[1], vp[3]) + pad + 1, y0, y1)};
+        };
+
         // Several parts: each into its own picture, combined point by point (exact, also for parts inside each other).
-        // Up to 7 pictures; with more parts, neighbours in the far-to-near order share one.
+        // Up to 7 pictures; with more parts, neighbours in the far-to-near order share one. Copies, clears and the
+        // combining only touch the screen area each part covers.
         auto layered = [&]() -> bool {
             if (!glassProgOk_ || glassLayersFailed_) return false;
             const size_t n = std::min(glass.size(), size_t(7));
@@ -1168,19 +1209,40 @@ void Viewport::renderScene() {
             const GLuint scratch = glassScratch_->handle();
             glEnable(GL_BLEND);
             glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            std::array<std::array<int, 4>, 7> rects{};
+            std::array<int, 4> all{x1, y1, x0, y0};  // union of the areas, for the combining
+            glEnable(GL_SCISSOR_TEST);
             for (size_t k = 0; k < n; ++k) {
                 const size_t first = k * glass.size() / n, last = (k + 1) * glass.size() / n;
+                std::array<int, 4> r{x1, y1, x0, y0};
+                for (size_t i = first; i < last; ++i) {
+                    const auto a = screenRect(glass[i]);
+                    r = {std::min(r[0], a[0]), std::min(r[1], a[1]), std::max(r[2], a[2]), std::max(r[3], a[3])};
+                }
+                if (r[0] >= r[2] || r[1] >= r[3]) r = {x0, y0, x0, y0};  // off screen: an empty area
+                rects[k] = r;
+                all = {std::min(all[0], r[0]), std::min(all[1], r[1]), std::max(all[2], r[2]), std::max(all[3], r[3])};
+                if (r[0] >= r[2]) continue;
+                glScissor(r[0], r[1], r[2] - r[0], r[3] - r[1]);
+                auto copyArea = [&](GLuint from, GLuint to, GLbitfield what) {
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER, from);
+                    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to);
+                    glBlitFramebuffer(r[0], r[1], r[2], r[3], r[0], r[1], r[2], r[3], what, GL_NEAREST);
+                    glBindFramebuffer(GL_FRAMEBUFFER, scratch);
+                };
                 glBindFramebuffer(GL_FRAMEBUFFER, scratch);
                 glClearColor(0.f, 0.f, 0.f, 0.f);  // starts empty: the picture holds premultiplied colour
                 glClear(GL_COLOR_BUFFER_BIT);
                 for (size_t i = first; i < last; ++i) {
-                    copyDepth(GLuint(target), scratch, scratch);  // the solid parts' depth, without other glass
-                    drawItem(glass[i], true);
+                    copyArea(GLuint(target), scratch, GL_DEPTH_BUFFER_BIT);  // the solid parts' depth, without other glass
+                    drawItem(glass[i], true, last - first == 1);
                 }
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, scratch);
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, glassLayers_[k].fbo);
-                glBlitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+                glBlitFramebuffer(r[0], r[1], r[2], r[3], r[0], r[1], r[2], r[3], GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT,
+                                  GL_NEAREST);
             }
+            glDisable(GL_SCISSOR_TEST);
             glBindFramebuffer(GL_FRAMEBUFFER, GLuint(target));
             glDepthMask(GL_TRUE);
             if (glGetError() != GL_NO_ERROR) {  // nothing was drawn into the view yet, so the simpler way can still run
@@ -1188,11 +1250,19 @@ void Viewport::renderScene() {
                 releaseGlassLayers();
                 return false;
             }
+            if (all[0] >= all[2] || all[1] >= all[3]) {  // every part is off screen
+                glDisable(GL_BLEND);
+                return true;
+            }
             glDisable(GL_DEPTH_TEST);
             glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            glEnable(GL_SCISSOR_TEST);
+            glScissor(all[0], all[1], all[2] - all[0], all[3] - all[1]);
             glassProg_.bind();
             glassProg_.setUniformValue("uCount", int(n));
             for (int k = 0; k < 7; ++k) {
+                const auto& r = rects[size_t(std::min(size_t(k), n - 1))];
+                glUniform4i(glassProg_.uniformLocation(QString("uRect[%1]").arg(k).toLatin1().constData()), r[0], r[1], r[2], r[3]);
                 const GlassLayer& l = glassLayers_[std::min(size_t(k), n - 1)];
                 glActiveTexture(GLenum(GL_TEXTURE0 + 2 * k));
                 glBindTexture(GL_TEXTURE_2D, l.color);
@@ -1205,6 +1275,7 @@ void Viewport::renderScene() {
             glDrawArrays(GL_TRIANGLES, 0, 3);
             bgVao_.release();
             glassProg_.release();
+            glDisable(GL_SCISSOR_TEST);
             for (int u = 13; u >= 0; --u) {
                 glActiveTexture(GLenum(GL_TEXTURE0 + u));
                 glBindTexture(GL_TEXTURE_2D, 0);

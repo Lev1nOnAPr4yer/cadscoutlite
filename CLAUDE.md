@@ -321,7 +321,11 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
   up to 7; with more, neighbours in the sorted order share one): `glassScratch_` (multisampled like the view, starts with
   the solid parts' depth) is resolved by blit into `GlassLayer` (RGBA8 premultiplied colour + D24S8 depth texture, its front
   skin), and `kGlassFrag` combines them per pixel, sorted by depth, farthest first (correct for parts inside each other,
-  e.g. a body sticking out of a see-through mould; per-part order flipped while orbiting in 0.9.3). If that fails (no
+  e.g. a body sticking out of a see-through mould; per-part order flipped while orbiting in 0.9.3). 0.9.5 speed-ups (the user
+  found 0.9.4 slow with 4+ see-through background parts on integrated graphics): a part alone in its picture is drawn in one
+  pass (`drawItem(..., singlePass)`: depth write + "replace" blending, the nearest surface's colour wins) instead of a depth
+  pass plus a colour pass, and the depth copy, clear, resolve and the combining are limited to the part's projected box
+  (`screenRect`, scissor; `uRect` in the shader treats the rest of a picture as empty). Not measured on the user's PC. If that fails (no
   shader, FBO incomplete, GL error) `glassLayersFailed_` switches to the per-part order in the view, with the solid depth
   copied to `glassDepth_` and blitted back after each part (0.9.3). One see-through part is drawn straight into the view.
   Each one: 1) writes only the depth of its front skin (colour mask off),
