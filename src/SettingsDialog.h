@@ -4,6 +4,7 @@
 #include <vector>
 #include "Controls.h"
 #include "PlateSettings.h"
+#include "BackgroundParts.h"
 
 class QCheckBox;
 class QComboBox;
@@ -24,7 +25,7 @@ public:
     bool browseWithArrows() const;  // Lite only
     bool autoReload() const;  // Lite only
     bool keepCameraWhenBrowsing() const;  // the arrow keys keep the camera angle
-    QStringList backgroundPaths() const;  // background part files, in list order
+    std::vector<BackgroundPart> backgroundParts() const;  // background parts with their own options, in list order
     int backgroundOpacity() const;        // percent, 5..100
     bool backgroundVisible() const;
     bool useInches() const;   // Lite only
@@ -58,7 +59,7 @@ private:
     void buildPlateItems(int category, const PlateSettings& plate);
     void buildCacheItems(int category);
     void buildBackgroundItems(int category);
-    void rebuildBackgroundRows();  // one row per background part: path, choose another file, remove
+    void rebuildBackgroundRows();  // per part: path, choose another file, remove; own opacity, show edges
     void refresh();
     void apply(const Controls& c);
     void accept() override;
@@ -80,7 +81,7 @@ private:
     QCheckBox* arrows_ = nullptr;  // Lite: Left/Right arrow keys open the previous/next file
     QCheckBox* reload_ = nullptr;  // Lite: reload the file when it changes on disk
     QCheckBox* keepCamera_ = nullptr;  // the arrow keys keep the camera angle
-    QStringList refPaths_;             // background part files
+    std::vector<BackgroundPart> refParts_;  // background parts (file, own opacity, edges)
     QVBoxLayout* refRows_ = nullptr;   // their rows
     QSlider* refOpacity_ = nullptr;
     QCheckBox* refVisible_ = nullptr;

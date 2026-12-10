@@ -650,6 +650,15 @@ void SettingsDialog::buildPlateItems(int cat, const PlateSettings& plate) {
     updateEnabled();
 }
 
+// Thin rounded track and a round handle, like the app's other controls (ModernStyle.h has no slider look).
+static const char* const kSliderStyle =
+    "QSlider::groove:horizontal{height:4px;border-radius:2px;background:palette(mid);}"
+    "QSlider::sub-page:horizontal{height:4px;border-radius:2px;background:palette(highlight);}"
+    "QSlider::sub-page:horizontal:disabled{background:palette(mid);}"
+    "QSlider::handle:horizontal{width:16px;height:16px;margin:-6px 0;border-radius:8px;background:palette(highlight);}"
+    "QSlider::handle:horizontal:disabled{background:palette(mid);}"
+    "QSlider::handle:horizontal:hover{background:palette(highlight);border:2px solid palette(midlight);}";
+
 void SettingsDialog::buildBackgroundItems(int cat) {
     // The list: one row per part, then "Add Part...".
     auto* list = new QWidget;
@@ -666,31 +675,36 @@ void SettingsDialog::buildBackgroundItems(int cat) {
     add->setToolTip(tx("Add one or more background parts"));
     v->addWidget(add, 0, Qt::AlignLeft);
     connect(add, &QPushButton::clicked, this, [this] {
-        const QString dir = refPaths_.isEmpty() ? QSettings().value("lastDir").toString()
-                                                : QFileInfo(refPaths_.last()).absolutePath();
+        const QString dir = refParts_.empty() ? QSettings().value("lastDir").toString()
+                                              : QFileInfo(refParts_.back().path).absolutePath();
         const QStringList chosen = QFileDialog::getOpenFileNames(
             this, tx("Add Background Parts"), dir,
             tx("3D Models") + " (" + modelFilterPatterns() + ");;" + tx("All Files") + " (*.*)");
         bool added = false;
         for (const QString& f : chosen) {
-            const bool known = std::any_of(refPaths_.begin(), refPaths_.end(), [&](const QString& p) {
-                return QFileInfo(p).absoluteFilePath().compare(QFileInfo(f).absoluteFilePath(), Qt::CaseInsensitive) == 0;
+            const bool known = std::any_of(refParts_.begin(), refParts_.end(), [&](const BackgroundPart& p) {
+                return QFileInfo(p.path).absoluteFilePath().compare(QFileInfo(f).absoluteFilePath(), Qt::CaseInsensitive) == 0;
             });
             if (known) continue;
-            refPaths_ << QFileInfo(f).absoluteFilePath();
+            BackgroundPart part;
+            part.path = QFileInfo(f).absoluteFilePath();
+            part.opacity = refOpacity_ ? refOpacity_->value() : 40;  // starts at the shared opacity
+            refParts_.push_back(part);
             added = true;
         }
         if (!added) return;
         refVisible_->setChecked(true);  // a new part should be seen
         rebuildBackgroundRows();
     });
-    refPaths_ = backgroundPartPaths();
+    refParts_ = loadBackgroundParts();
     addItem(cat, tx("Parts"),
             tx("Models that are always shown together with the file you open, for example the parts that the open part "
                "mounts to. They stay when you open other files, so you can see how different versions of a part fit. They "
                "are drawn where their own files put them and cannot be clicked. The folder button picks a different file "
                "for a row, the minus button removes it. You can also choose \"Add as Background Part\" in the menu of the "
-               "file name at the top. Background parts are always kept in the cache, so they appear quickly at every start."),
+               "file name at the top. Under each row, \"Own opacity\" gives that part its own opacity instead of the "
+               "shared one, and \"Show edges\" switches its edge lines on or off. Background parts are always kept in "
+               "the cache, so they appear quickly at every start."),
             list);
     rebuildBackgroundRows();
 
@@ -704,12 +718,7 @@ void SettingsDialog::buildBackgroundItems(int cat) {
     refOpacity_->setPageStep(10);
     refOpacity_->setFixedWidth(260);
     refOpacity_->setCursor(Qt::PointingHandCursor);
-    // Thin rounded track and a round handle, like the app's other controls (ModernStyle.h has no slider look).
-    refOpacity_->setStyleSheet(
-        "QSlider::groove:horizontal{height:4px;border-radius:2px;background:palette(mid);}"
-        "QSlider::sub-page:horizontal{height:4px;border-radius:2px;background:palette(highlight);}"
-        "QSlider::handle:horizontal{width:16px;height:16px;margin:-6px 0;border-radius:8px;background:palette(highlight);}"
-        "QSlider::handle:horizontal:hover{background:palette(highlight);border:2px solid palette(midlight);}");
+    refOpacity_->setStyleSheet(kSliderStyle);
     refOpacity_->setValue(std::clamp(QSettings().value("background/opacity", 40).toInt(), 5, 100));
     auto* value = new QLabel;
     value->setMinimumWidth(48);
@@ -719,8 +728,8 @@ void SettingsDialog::buildBackgroundItems(int cat) {
     orow->addWidget(refOpacity_);
     orow->addWidget(value);
     addItem(cat, tx("Opacity"),
-            tx("How solid the background parts look (all of them). Below 100 % they are see-through, so the open model "
-               "stays visible inside and behind them."),
+            tx("How solid the background parts look (all parts without \"Own opacity\"). Below 100 % they are "
+               "see-through, so the open model stays visible inside and behind them."),
             opacityRow);
 
     refVisible_ = new FlatCheckBox(tx("Show the background parts"));
@@ -733,25 +742,29 @@ void SettingsDialog::rebuildBackgroundRows() {
         if (QWidget* w = item->widget()) w->deleteLater();
         delete item;
     }
-    if (refPaths_.isEmpty()) {
+    if (refParts_.empty()) {
         auto* none = new QLabel(tx("No background parts yet."));
         none->setStyleSheet("QLabel{color:palette(placeholder-text);}");
         refRows_->addWidget(none);
         return;
     }
     const QColor fg = palette().color(QPalette::WindowText);
-    for (int i = 0; i < refPaths_.size(); ++i) {
+    for (int i = 0; i < int(refParts_.size()); ++i) {
+        const BackgroundPart& part = refParts_[size_t(i)];
         auto* rowWidget = new QWidget;
-        auto* row = new QHBoxLayout(rowWidget);
+        auto* lines = new QVBoxLayout(rowWidget);
+        lines->setContentsMargins(0, 0, 0, 4);
+        lines->setSpacing(4);
+        auto* row = new QHBoxLayout;
         row->setContentsMargins(0, 0, 0, 0);
         row->setSpacing(6);
-        auto* path = new QLineEdit(QDir::toNativeSeparators(refPaths_[i]));
+        auto* path = new QLineEdit(QDir::toNativeSeparators(part.path));
         path->setReadOnly(true);
         path->setContextMenuPolicy(Qt::NoContextMenu);
         path->setFixedWidth(400);
         path->setCursorPosition(0);
         path->setToolTip(path->text());
-        if (!QFileInfo::exists(refPaths_[i])) path->setStyleSheet("QLineEdit{color:#d9534f;}");  // file is missing
+        if (!QFileInfo::exists(part.path)) path->setStyleSheet("QLineEdit{color:#d9534f;}");  // file is missing
         auto iconButton = [&](const char* icon, const QString& tip) {
             auto* b = new QPushButton;
             b->setIcon(tablerIcon(icon, fg, fg, 16, devicePixelRatioF()));
@@ -765,18 +778,66 @@ void SettingsDialog::rebuildBackgroundRows() {
         row->addWidget(path);
         row->addWidget(choose);
         row->addWidget(remove);
+        row->addStretch(1);
+        lines->addLayout(row);
+
+        // Second line: this part's own options.
+        auto* options = new QHBoxLayout;
+        options->setContentsMargins(12, 0, 0, 0);
+        options->setSpacing(10);
+        auto* own = new FlatCheckBox(tx("Own opacity"));
+        own->setChecked(part.ownOpacity);
+        own->setToolTip(tx("Use the opacity next to it for this part instead of the shared one below"));
+        auto* slider = new QSlider(Qt::Horizontal);
+        slider->setRange(5, 100);
+        slider->setSingleStep(5);
+        slider->setPageStep(10);
+        slider->setFixedWidth(160);
+        slider->setCursor(Qt::PointingHandCursor);
+        slider->setStyleSheet(kSliderStyle);
+        slider->setValue(std::clamp(part.opacity, 5, 100));
+        slider->setEnabled(part.ownOpacity);
+        auto* value = new QLabel(QString("%1 %").arg(slider->value()));
+        value->setMinimumWidth(48);
+        value->setEnabled(part.ownOpacity);
+        auto* edges = new FlatCheckBox(tx("Show edges"));
+        edges->setChecked(part.edges);
+        edges->setToolTip(tx("Draw the edge lines of this part"));
+        options->addWidget(own);
+        options->addWidget(slider);
+        options->addWidget(value);
+        options->addSpacing(12);
+        options->addWidget(edges);
+        options->addStretch(1);
+        lines->addLayout(options);
         refRows_->addWidget(rowWidget);
+
+        connect(own, &QCheckBox::toggled, this, [this, i, slider, value](bool on) {
+            if (i >= int(refParts_.size())) return;
+            refParts_[size_t(i)].ownOpacity = on;
+            slider->setEnabled(on);
+            value->setEnabled(on);
+        });
+        connect(slider, &QSlider::valueChanged, this, [this, i, value](int v) {
+            if (i >= int(refParts_.size())) return;
+            refParts_[size_t(i)].opacity = v;
+            value->setText(QString("%1 %").arg(v));
+        });
+        connect(edges, &QCheckBox::toggled, this, [this, i](bool on) {
+            if (i < int(refParts_.size())) refParts_[size_t(i)].edges = on;
+        });
         connect(choose, &QPushButton::clicked, this, [this, i] {
+            if (i >= int(refParts_.size())) return;
             const QString chosen = QFileDialog::getOpenFileName(
-                this, tx("Choose Background Part"), QFileInfo(refPaths_.value(i)).absolutePath(),
+                this, tx("Choose Background Part"), QFileInfo(refParts_[size_t(i)].path).absolutePath(),
                 tx("3D Models") + " (" + modelFilterPatterns() + ");;" + tx("All Files") + " (*.*)");
-            if (chosen.isEmpty() || i >= refPaths_.size()) return;
-            refPaths_[i] = QFileInfo(chosen).absoluteFilePath();
+            if (chosen.isEmpty() || i >= int(refParts_.size())) return;
+            refParts_[size_t(i)].path = QFileInfo(chosen).absoluteFilePath();
             rebuildBackgroundRows();
         });
         connect(remove, &QPushButton::clicked, this, [this, i] {
-            if (i >= refPaths_.size()) return;
-            refPaths_.removeAt(i);
+            if (i >= int(refParts_.size())) return;
+            refParts_.erase(refParts_.begin() + i);
             rebuildBackgroundRows();
         });
     }
@@ -812,7 +873,7 @@ bool SettingsDialog::autoReload() const { return reload_ ? reload_->isChecked() 
 
 bool SettingsDialog::keepCameraWhenBrowsing() const { return keepCamera_ ? keepCamera_->isChecked() : true; }
 
-QStringList SettingsDialog::backgroundPaths() const { return refPaths_; }
+std::vector<BackgroundPart> SettingsDialog::backgroundParts() const { return refParts_; }
 
 int SettingsDialog::backgroundOpacity() const { return refOpacity_ ? refOpacity_->value() : 40; }
 

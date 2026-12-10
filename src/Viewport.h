@@ -30,8 +30,13 @@ public:
     // Background parts: models that are always drawn with the open one, in their own files' coordinates, so different
     // versions of a part can be seen against the parts they mount to. They cannot be clicked (clicks go to the open model),
     // and below full opacity they are see-through. Models already shown keep their graphics card copy (no new upload).
-    void setBackgroundModels(const std::vector<std::shared_ptr<Model>>& models);
-    void setBackgroundOpacity(float opacity);  // 0.05..1, shared by all background parts
+    struct BackgroundShape {
+        std::shared_ptr<Model> model;
+        float opacity = -1.f;  // 0.05..1 for its own opacity; below 0: the shared opacity (setBackgroundOpacity)
+        bool edges = true;     // draw its edge lines
+    };
+    void setBackgroundModels(const std::vector<BackgroundShape>& parts);
+    void setBackgroundOpacity(float opacity);  // 0.05..1, for the background parts without their own opacity
     void setBackgroundVisible(bool on);        // shared by all background parts
     bool backgroundVisible() const { return refVisible_; }
     bool hasBackground() const { return !refs_.empty(); }
@@ -106,7 +111,9 @@ private:
     bool refHasSurfaces() const;  // a background part has triangles (not only lines)
     // The sphere around everything drawn: the open model (with its plates) and the background part when it is shown.
     void sceneSphere(QVector3D& centre, float& radius) const;
-    void drawRefMeshes(const QMatrix4x4& mvp, const QMatrix4x4& view, float alpha);
+    // Which background parts a pass draws: the fully opaque ones, the see-through ones, or all (opaque, for picking).
+    enum class RefPass { Solid, SeeThrough, All };
+    void drawRefMeshes(const QMatrix4x4& mvp, const QMatrix4x4& view, RefPass pass);
     void releasePlateGpu();
     void rebuildPlates();  // decides which print plates are shown (file / custom / none) and updates the bounds
     void updateBounds();   // centre and radius of the model plus the shown plates
@@ -122,6 +129,8 @@ private:
     // Background parts (see setBackgroundModels), each with its own graphics card buffers.
     struct RefMesh {
         std::shared_ptr<Model> model;
+        float opacity = -1.f;  // own opacity, below 0 = shared
+        bool edges = true;
         bool uploaded = false;
         std::vector<std::unique_ptr<GpuBatch>> gpu;
         QOpenGLVertexArrayObject edgeVao;
@@ -129,6 +138,7 @@ private:
         int edgeCount = 0;
     };
     std::vector<std::unique_ptr<RefMesh>> refs_;
+    float refAlpha(const RefMesh& r) const;  // the part's own opacity, or the shared one
     bool refPendingUpload_ = false;
     bool refVisible_ = true;
     float refOpacity_ = 0.4f;

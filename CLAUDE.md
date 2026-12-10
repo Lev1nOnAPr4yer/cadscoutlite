@@ -264,9 +264,13 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
      about its line of sight through `target_` by the angle the cursor moved around the centre of the view (like a dial),
      ignoring moves within 8 px of the centre. The user uses the classic layout (left = orbit), so Ctrl+left is free.
   3. Background parts (a list since 0.5.0): Settings > Background Part has the list (a row per part: path, folder button =
-     choose another file, minus = remove; "Add Part..." adds one or more), a shared opacity 5-100 % and a shared "show" switch
-     (QSettings `background/paths` (string list; the old single `background/path` is moved into it by `backgroundPartPaths()`
-     in `BackgroundParts.h`), `background/opacity` (percent, default 40), `background/visible`). Key B shows/hides all
+     choose another file, minus = remove; "Add Part..." adds one or more), a shared opacity 5-100 % and a shared "show" switch.
+     Since 0.9.0 (user request) each row has a second line: "Own opacity" (checkbox + slider 5-100 %, used instead of the
+     shared one) and "Show edges" (edges of that part on/off; they annoyed the user because they do not fade with the opacity
+     and show through see-through parts). QSettings array `background/parts` (`path`, `ownOpacity`, `opacity`, `edges`;
+     `loadBackgroundParts` / `saveBackgroundParts` in `BackgroundParts.h`, which move the older `background/paths` list
+     (0.5-0.8) and single `background/path` (0.4) into it), `background/opacity` (shared, percent, default 40),
+     `background/visible`. `Viewport::BackgroundShape` / `RefMesh` carry the per-part opacity (-1 = shared) and edge switch. Key B shows/hides all
      (`toggleBackground`); the file name menu has "Add as Background Part" (not for models inside a zip). `MainWindow::
      loadBackgrounds` compares the list with `refModels_` (loaded, by path) and `refJobs_` (being read; a newer job id per path
      wins) and starts one thread per new part (`startBackgroundLoad`); a mesh quality change reads all again (`refQuality_`).
@@ -277,8 +281,8 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
      file and background parts) are read without the read lock, so they load in parallel; only real file reads go one after
      the other (`lockReading`, a mutex in `MainWindow.cpp`, because the CAD readers keep global settings); cache saves share
      one mutex (`g_saving`). `Viewport::setBackgroundModels` keeps one `RefMesh` (own GPU buffers) per model and reuses the
-     ones already uploaded. At 100 % they are drawn like solid parts (and block clicks to parts behind them); below 100 %
-     after the solid parts and edges, blended, without depth writes, edges at 1.5x the opacity. Never selectable, but their
+     ones already uploaded. Parts at 100 % are drawn like solid parts (and block clicks to parts behind them); parts below 100 %
+     after the solid parts and edges, blended, without depth writes, edges at the part's own opacity (1.5x before 0.9.0). Never selectable, but their
      surfaces count for the orbit pivot and wheel zoom (`pickPoint` without part). Clip planes and the zoom limits use the
      sphere around the open model and all background parts (`sceneSphere`); Fit only fits the open model (the background
      parts when nothing is open). Drawn in their files' own coordinates (no offset). Included in snapshots. Background files

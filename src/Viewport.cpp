@@ -134,10 +134,11 @@ void Viewport::releaseGpu() {
     edgeVertexCount_ = 0;
 }
 
-void Viewport::setBackgroundModels(const std::vector<std::shared_ptr<Model>>& models) {
+void Viewport::setBackgroundModels(const std::vector<BackgroundShape>& parts) {
     // Keep the parts that are already shown (and their graphics card buffers), add the new ones.
     std::vector<std::unique_ptr<RefMesh>> next;
-    for (const auto& m : models) {
+    for (const BackgroundShape& part : parts) {
+        const auto& m = part.model;
         if (!m) continue;
         auto it = std::find_if(refs_.begin(), refs_.end(), [&](const auto& r) { return r && r->model == m; });
         if (it != refs_.end()) {
@@ -146,6 +147,8 @@ void Viewport::setBackgroundModels(const std::vector<std::shared_ptr<Model>>& mo
             next.push_back(std::make_unique<RefMesh>());
             next.back()->model = m;
         }
+        next.back()->opacity = part.opacity < 0.f ? -1.f : std::clamp(part.opacity, 0.05f, 1.f);
+        next.back()->edges = part.edges;
     }
     const bool current = isValid();
     if (current) makeCurrent();  // the dropped parts free their buffers with the context current
@@ -739,13 +742,18 @@ void Viewport::drawMeshes(const QMatrix4x4& mvp, const QMatrix4x4& view, bool tr
     meshProg_.release();
 }
 
-void Viewport::drawRefMeshes(const QMatrix4x4& mvp, const QMatrix4x4& view, float alpha) {
+float Viewport::refAlpha(const RefMesh& r) const { return r.opacity < 0.f ? refOpacity_ : r.opacity; }
+
+void Viewport::drawRefMeshes(const QMatrix4x4& mvp, const QMatrix4x4& view, RefPass pass) {
     if (!refHasSurfaces()) return;
     meshProg_.bind();
     meshProg_.setUniformValue("uMvp", mvp);
     meshProg_.setUniformValue("uNormalMat", view.normalMatrix());
-    meshProg_.setUniformValue("uAlpha", alpha);
     for (auto& r : refs_) {
+        const float a = refAlpha(*r);
+        const bool solid = a >= 0.995f;
+        if ((pass == RefPass::Solid && !solid) || (pass == RefPass::SeeThrough && solid)) continue;
+        meshProg_.setUniformValue("uAlpha", pass == RefPass::SeeThrough ? a : 1.f);
         for (auto& g : r->gpu) {
             meshProg_.setUniformValue("uColor", g->color);
             g->vao.bind();
@@ -824,7 +832,10 @@ void Viewport::renderScene() {
     bool ref = false;
     if (refShown())
         for (const auto& r : refs_) ref = ref || !r->gpu.empty() || r->edgeCount > 0;
-    const bool refSolid = ref && refOpacity_ >= 0.995f;  // fully opaque: drawn like a normal part
+    // Fully opaque background parts are drawn like normal parts, the see-through ones after everything solid.
+    bool refSolid = false, refSeeThrough = false;
+    if (ref)
+        for (const auto& r : refs_) (refAlpha(*r) >= 0.995f ? refSolid : refSeeThrough) = true;
     if (linesOnly && edgeVertexCount_ == 0 && !ref) return;
 
     const QMatrix4x4 view = viewMatrix();
@@ -833,7 +844,7 @@ void Viewport::renderScene() {
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(1.f, 1.f);
     drawMeshes(mvp, view);
-    if (refSolid) drawRefMeshes(mvp, view, 1.f);
+    if (refSolid) drawRefMeshes(mvp, view, RefPass::Solid);
     // The selected part is highlighted, also when it is transparent (selected with a right click); hidden parts are not.
     if (selected_ >= 0 && model_ && size_t(selected_) < model_->parts.size() &&
         !(size_t(selected_) < hidden_.size() && hidden_[size_t(selected_)] == 1)) {
@@ -880,14 +891,18 @@ void Viewport::renderScene() {
             }
         }
     };
-    // The background parts' edges (a part without surfaces shows its lines even with edges off).
-    auto drawRefEdges = [&](float alpha) {
+    // The background parts' edges (a part without surfaces shows its lines even with edges off, or with its own edges
+    // switched off). See-through parts' edges fade with the part's opacity.
+    auto drawRefEdges = [&](RefPass pass) {
         lineProg_.bind();
         const QVector3D edgeColor = dark_ ? QVector3D(0.02f, 0.02f, 0.03f) : QVector3D(0.08f, 0.08f, 0.10f);
         const QVector3D lineColor = dark_ && !transparentExport_ ? QVector3D(0.86f, 0.89f, 0.95f) : QVector3D(0.10f, 0.12f, 0.16f);
-        lineProg_.setUniformValue("uAlpha", alpha);
         for (auto& r : refs_) {
-            if (r->edgeCount == 0 || (!showEdges_ && !r->gpu.empty())) continue;
+            const float a = refAlpha(*r);
+            const bool solid = a >= 0.995f;
+            if ((pass == RefPass::Solid && !solid) || (pass == RefPass::SeeThrough && solid)) continue;
+            if (r->edgeCount == 0 || (!r->gpu.empty() && (!showEdges_ || !r->edges))) continue;
+            lineProg_.setUniformValue("uAlpha", pass == RefPass::SeeThrough ? a : 1.f);
             lineProg_.setUniformValue("uColor", r->gpu.empty() ? lineColor : edgeColor);
             thickLines([&] {
                 r->edgeVao.bind();
@@ -898,7 +913,7 @@ void Viewport::renderScene() {
         lineProg_.setUniformValue("uAlpha", 1.f);
         lineProg_.release();
     };
-    if (refSolid) drawRefEdges(1.f);
+    if (refSolid) drawRefEdges(RefPass::Solid);
     if ((showEdges_ || linesOnly || freeLines) && edgeVertexCount_ > 0) {
         lineProg_.bind();
         // Edges are dark outlines on the surfaces; drawing lines have no surfaces, so they take the contrasting colour.
@@ -922,12 +937,12 @@ void Viewport::renderScene() {
 
     // A see-through background part: blended over what is behind it without hiding it (no depth writes), so the open
     // model stays visible inside and behind it.
-    if (ref && !refSolid) {
+    if (refSeeThrough) {
         glEnable(GL_BLEND);
         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(GL_FALSE);
-        drawRefMeshes(mvp, view, refOpacity_);
-        drawRefEdges(std::min(1.f, refOpacity_ * 1.5f));
+        drawRefMeshes(mvp, view, RefPass::SeeThrough);
+        drawRefEdges(RefPass::SeeThrough);
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
     }
@@ -1000,9 +1015,10 @@ bool Viewport::pickPoint(const QPoint& pos, QVector3D& world, int* part, bool in
             }
         }
         // An opaque background part hides the parts behind it from clicks (it is drawn with "no part", 0).
-        if (refDepth && refOpacity_ >= 0.995f) {
+        if (refDepth) {
             lineProg_.setUniformValue("uColor", QVector3D(0.f, 0.f, 0.f));
             for (auto& r : refs_) {
+                if (refAlpha(*r) < 0.995f) continue;  // see-through parts let clicks pass
                 for (auto& g : r->gpu) {
                     g->vao.bind();
                     glDrawElements(GL_TRIANGLES, g->indexCount, GL_UNSIGNED_INT, nullptr);
@@ -1016,7 +1032,7 @@ bool Viewport::pickPoint(const QPoint& pos, QVector3D& world, int* part, bool in
         id = rgba[0] | (rgba[1] << 8) | (rgba[2] << 16);
     } else {
         drawMeshes(mvp, view);
-        if (refDepth) drawRefMeshes(mvp, view, 1.f);
+        if (refDepth) drawRefMeshes(mvp, view, RefPass::All);
     }
     float depth = 1.f;
     glReadPixels(x, y, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);

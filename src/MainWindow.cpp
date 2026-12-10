@@ -844,7 +844,7 @@ void MainWindow::openSettings() {
         QSettings().setValue("browse/autoReload", autoReload_);
         keepCameraBrowse_ = dlg.keepCameraWhenBrowsing();
         QSettings().setValue("browse/keepCamera", keepCameraBrowse_);
-        QSettings().setValue("background/paths", dlg.backgroundPaths());
+        saveBackgroundParts(dlg.backgroundParts());
         QSettings().setValue("background/opacity", dlg.backgroundOpacity());
         QSettings().setValue("background/visible", dlg.backgroundVisible());
         viewport_->setBackgroundOpacity(float(dlg.backgroundOpacity()) / 100.f);
@@ -1231,12 +1231,13 @@ void MainWindow::onBackgroundLoaded(std::shared_ptr<Model> model, const QString&
 }
 
 void MainWindow::showBackgrounds() {
-    std::vector<std::shared_ptr<Model>> models;
-    for (const QString& path : backgroundPartPaths()) {
-        const auto it = refModels_.find(path);
-        if (it != refModels_.end()) models.push_back(it->second);
+    std::vector<Viewport::BackgroundShape> shapes;
+    for (const BackgroundPart& p : loadBackgroundParts()) {
+        const auto it = refModels_.find(p.path);
+        if (it != refModels_.end())
+            shapes.push_back({it->second, p.ownOpacity ? p.opacity / 100.f : -1.f, p.edges});
     }
-    viewport_->setBackgroundModels(models);
+    viewport_->setBackgroundModels(shapes);
     updateHint();
 }
 
@@ -1260,15 +1261,17 @@ void MainWindow::toggleBackground() {
 void MainWindow::useAsBackground() {
     if (currentFile_.isEmpty() || !zipEntry_.isEmpty()) return;
     const QString path = QFileInfo(currentFile_).absoluteFilePath();
-    QStringList paths = backgroundPartPaths();
-    for (const QString& p : paths) {
-        if (QFileInfo(p).absoluteFilePath().compare(path, Qt::CaseInsensitive) == 0) {
+    std::vector<BackgroundPart> parts = loadBackgroundParts();
+    for (const BackgroundPart& p : parts) {
+        if (QFileInfo(p.path).absoluteFilePath().compare(path, Qt::CaseInsensitive) == 0) {
             flashStatus(tx("%1 is already a background part").arg(QFileInfo(path).fileName()));
             return;
         }
     }
-    paths << path;
-    QSettings().setValue("background/paths", paths);
+    BackgroundPart part;
+    part.path = path;
+    parts.push_back(part);
+    saveBackgroundParts(parts);
     QSettings().setValue("background/visible", true);
     viewport_->setBackgroundVisible(true);
     loadBackgrounds();
