@@ -69,6 +69,44 @@ out vec4 fragColor;
 void main() { fragColor = vec4(mix(uTop, uBottom, clamp(vT, 0.0, 1.0)), 1.0); }
 )";
 
+// Combines the pictures of up to 7 see-through parts point by point: sorted by depth, farthest first, each laid over
+// the ones behind it. The pictures hold premultiplied colour, so the result is laid over the scene with (1, 1 - alpha).
+const char* kGlassFrag = R"(#version 330 core
+uniform int uCount;
+uniform sampler2D uC0, uC1, uC2, uC3, uC4, uC5, uC6;
+uniform sampler2D uD0, uD1, uD2, uD3, uD4, uD5, uD6;
+out vec4 fragColor;
+void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    vec4 c[7];
+    float d[7];
+    c[0] = texelFetch(uC0, p, 0); d[0] = texelFetch(uD0, p, 0).r;
+    c[1] = texelFetch(uC1, p, 0); d[1] = texelFetch(uD1, p, 0).r;
+    c[2] = texelFetch(uC2, p, 0); d[2] = texelFetch(uD2, p, 0).r;
+    c[3] = texelFetch(uC3, p, 0); d[3] = texelFetch(uD3, p, 0).r;
+    c[4] = texelFetch(uC4, p, 0); d[4] = texelFetch(uD4, p, 0).r;
+    c[5] = texelFetch(uC5, p, 0); d[5] = texelFetch(uD5, p, 0).r;
+    c[6] = texelFetch(uC6, p, 0); d[6] = texelFetch(uD6, p, 0).r;
+    int n = min(uCount, 7);
+    for (int i = 1; i < n; ++i) {  // farthest (largest depth) first
+        vec4 ci = c[i];
+        float di = d[i];
+        int j = i - 1;
+        while (j >= 0 && d[j] < di) {
+            c[j + 1] = c[j];
+            d[j + 1] = d[j];
+            --j;
+        }
+        c[j + 1] = ci;
+        d[j + 1] = di;
+    }
+    vec4 acc = vec4(0.0);
+    for (int i = 0; i < n; ++i) acc = c[i] + acc * (1.0 - c[i].a);
+    if (acc.a <= 0.0) discard;
+    fragColor = acc;
+}
+)";
+
 constexpr Qt::KeyboardModifiers kModMask = Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier;
 
 QQuaternion isoOrientation() {
@@ -103,6 +141,7 @@ Viewport::~Viewport() {
     releasePlateGpu();
     pickFbo_.reset();
     glassDepth_.reset();
+    releaseGlassLayers();
     doneCurrent();
 }
 
@@ -124,9 +163,21 @@ void Viewport::initializeGL() {
         });
     }
     bgVao_.create();
+    glassProgOk_ = build(glassProg_, kBgVert, kGlassFrag);  // without it, see-through parts use the simpler way
 
     if (pendingUpload_) uploadModel();
     if (refPendingUpload_) uploadRef();
+}
+
+void Viewport::releaseGlassLayers() {
+    for (GlassLayer& l : glassLayers_) {
+        if (l.fbo) glDeleteFramebuffers(1, &l.fbo);
+        if (l.color) glDeleteTextures(1, &l.color);
+        if (l.depth) glDeleteTextures(1, &l.depth);
+    }
+    glassLayers_.clear();
+    glassScratch_.reset();
+    glassScratchSamples_ = -1;
 }
 
 void Viewport::releaseGpu() {
@@ -995,42 +1046,23 @@ void Viewport::renderScene() {
         }
     std::stable_sort(glass.begin(), glass.end(), [](const Glass& a, const Glass& b) { return a.z < b.z; });
     if (!glass.empty()) {
-        glEnable(GL_BLEND);
-        // Colour blends by the part's opacity; the picture's own alpha is combined the "over" way, so the snapshot with a
-        // transparent background gets correct (premultiplied) pixels and solid parts behind stay fully opaque.
-        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         const QVector3D edgeColor = dark_ ? QVector3D(0.02f, 0.02f, 0.03f) : QVector3D(0.08f, 0.08f, 0.10f);
-        // Each part's front skin is found with the depth buffer, which would then hide the parts drawn after it. So the
-        // depth of the solid parts is copied first and put back after each see-through part.
         GLint target = 0, samples = 0, vp[4] = {0, 0, 0, 0};
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &target);
         glGetIntegerv(GL_SAMPLES, &samples);
         glGetIntegerv(GL_VIEWPORT, vp);
         const int x0 = vp[0], y0 = vp[1], x1 = vp[0] + vp[2], y1 = vp[1] + vp[3];
-        bool frontSkin = true;  // false: the copy failed; parts are then drawn whole (all faces), never hiding others
-        auto copyDepth = [&](GLuint from, GLuint to) {
+        const QSize need(x1, y1);
+        // Copies the depth picture between two framebuffers, then binds `then` for drawing.
+        auto copyDepth = [&](GLuint from, GLuint to, GLuint then) {
             glBindFramebuffer(GL_READ_FRAMEBUFFER, from);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to);
             glBlitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
-            glBindFramebuffer(GL_FRAMEBUFFER, GLuint(target));
+            glBindFramebuffer(GL_FRAMEBUFFER, then);
         };
-        if (glass.size() > 1) {
-            const QSize need(x1, y1);
-            if (!glassDepth_ || glassDepth_->size() != need || glassDepthSamples_ != samples) {
-                QOpenGLFramebufferObjectFormat f;
-                f.setAttachment(QOpenGLFramebufferObject::CombinedDepthStencil);
-                f.setSamples(samples);
-                glassDepth_ = std::make_unique<QOpenGLFramebufferObject>(need, f);
-                glassDepthSamples_ = samples;
-                glBindFramebuffer(GL_FRAMEBUFFER, GLuint(target));
-            }
-            while (glGetError() != GL_NO_ERROR) {}
-            if (glassDepth_->isValid()) copyDepth(GLuint(target), glassDepth_->handle());
-            frontSkin = glassDepth_->isValid() && glGetError() == GL_NO_ERROR;
-            if (!frontSkin) glassDepth_.reset();
-        }
-        for (size_t gi = 0; gi < glass.size(); ++gi) {
-            const Glass& g = glass[gi];
+        // One see-through part, into the framebuffer that is bound: 1) the depth of its front skin only, 2) its colour
+        // on that skin (the back and inner faces lie behind it and are left out), 3) the edges on that skin.
+        auto drawItem = [&](const Glass& g, bool frontSkin) {
             const float alpha = g.ref ? refAlpha(*g.ref) : 0.25f;
             auto surfaces = [&] {
                 meshProg_.bind();
@@ -1057,7 +1089,6 @@ void Viewport::renderScene() {
                 meshProg_.setUniformValue("uAlpha", 1.f);
                 meshProg_.release();
             };
-            // 1. Only the depth of the part's front skin (no colour yet).
             glEnable(GL_POLYGON_OFFSET_FILL);
             glPolygonOffset(1.f, 1.f);
             if (frontSkin) {
@@ -1065,14 +1096,12 @@ void Viewport::renderScene() {
                 glDepthMask(GL_TRUE);
                 surfaces();
             }
-            // 2. Its colour, on that front skin only: the back and inner faces lie behind it and are left out.
             glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
             glDepthMask(GL_FALSE);
             glDepthFunc(GL_LEQUAL);
             surfaces();
             glDepthFunc(GL_LESS);
             glDisable(GL_POLYGON_OFFSET_FILL);
-            // 3. Its edges: only those on the front skin pass, the ones on the far side are behind it.
             if (g.ref) {
                 drawOneRefEdges(*g.ref, alpha);
             } else if (showEdges_) {
@@ -1090,7 +1119,127 @@ void Viewport::renderScene() {
                     lineProg_.release();
                 }
             }
-            if (frontSkin && gi + 1 < glass.size()) copyDepth(glassDepth_->handle(), GLuint(target));
+        };
+
+        // Several parts: each into its own picture, combined point by point (exact, also for parts inside each other).
+        // Up to 7 pictures; with more parts, neighbours in the far-to-near order share one.
+        auto layered = [&]() -> bool {
+            if (!glassProgOk_ || glassLayersFailed_) return false;
+            const size_t n = std::min(glass.size(), size_t(7));
+            if (!glassScratch_ || glassScratch_->size() != need || glassScratchSamples_ != samples) {
+                releaseGlassLayers();
+                QOpenGLFramebufferObjectFormat f;
+                f.setAttachment(QOpenGLFramebufferObject::CombinedDepthStencil);
+                f.setSamples(samples);
+                glassScratch_ = std::make_unique<QOpenGLFramebufferObject>(need, f);
+                glassScratchSamples_ = samples;
+                glBindFramebuffer(GL_FRAMEBUFFER, GLuint(target));
+            }
+            if (!glassScratch_->isValid()) return false;
+            while (glGetError() != GL_NO_ERROR) {}
+            while (glassLayers_.size() < n) {
+                GlassLayer l;
+                glGenTextures(1, &l.color);
+                glBindTexture(GL_TEXTURE_2D, l.color);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, need.width(), need.height(), 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                glGenTextures(1, &l.depth);
+                glBindTexture(GL_TEXTURE_2D, l.depth);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, need.width(), need.height(), 0, GL_DEPTH_STENCIL,
+                             GL_UNSIGNED_INT_24_8, nullptr);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+                glBindTexture(GL_TEXTURE_2D, 0);
+                glGenFramebuffers(1, &l.fbo);
+                glBindFramebuffer(GL_FRAMEBUFFER, l.fbo);
+                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, l.color, 0);
+                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, l.depth, 0);
+                const bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+                glBindFramebuffer(GL_FRAMEBUFFER, GLuint(target));
+                glassLayers_.push_back(l);
+                if (!complete) {
+                    glassLayersFailed_ = true;
+                    releaseGlassLayers();
+                    return false;
+                }
+            }
+            const GLuint scratch = glassScratch_->handle();
+            glEnable(GL_BLEND);
+            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            for (size_t k = 0; k < n; ++k) {
+                const size_t first = k * glass.size() / n, last = (k + 1) * glass.size() / n;
+                glBindFramebuffer(GL_FRAMEBUFFER, scratch);
+                glClearColor(0.f, 0.f, 0.f, 0.f);  // starts empty: the picture holds premultiplied colour
+                glClear(GL_COLOR_BUFFER_BIT);
+                for (size_t i = first; i < last; ++i) {
+                    copyDepth(GLuint(target), scratch, scratch);  // the solid parts' depth, without other glass
+                    drawItem(glass[i], true);
+                }
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, scratch);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, glassLayers_[k].fbo);
+                glBlitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+            }
+            glBindFramebuffer(GL_FRAMEBUFFER, GLuint(target));
+            glDepthMask(GL_TRUE);
+            if (glGetError() != GL_NO_ERROR) {  // nothing was drawn into the view yet, so the simpler way can still run
+                glassLayersFailed_ = true;
+                releaseGlassLayers();
+                return false;
+            }
+            glDisable(GL_DEPTH_TEST);
+            glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            glassProg_.bind();
+            glassProg_.setUniformValue("uCount", int(n));
+            for (int k = 0; k < 7; ++k) {
+                const GlassLayer& l = glassLayers_[std::min(size_t(k), n - 1)];
+                glActiveTexture(GLenum(GL_TEXTURE0 + 2 * k));
+                glBindTexture(GL_TEXTURE_2D, l.color);
+                glActiveTexture(GLenum(GL_TEXTURE0 + 2 * k + 1));
+                glBindTexture(GL_TEXTURE_2D, l.depth);
+                glassProg_.setUniformValue(QString("uC%1").arg(k).toLatin1().constData(), 2 * k);
+                glassProg_.setUniformValue(QString("uD%1").arg(k).toLatin1().constData(), 2 * k + 1);
+            }
+            bgVao_.bind();
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            bgVao_.release();
+            glassProg_.release();
+            for (int u = 13; u >= 0; --u) {
+                glActiveTexture(GLenum(GL_TEXTURE0 + u));
+                glBindTexture(GL_TEXTURE_2D, 0);
+            }
+            glEnable(GL_DEPTH_TEST);
+            glDisable(GL_BLEND);
+            return true;
+        };
+
+        if (glass.size() == 1) {
+            glEnable(GL_BLEND);
+            // Colour blends by the part's opacity; the picture's own alpha is combined the "over" way, so the snapshot
+            // with a transparent background gets correct (premultiplied) pixels and solid parts behind stay opaque.
+            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            drawItem(glass[0], true);
+        } else if (!layered()) {
+            // Simpler way: the parts one after another, farthest first, the solid parts' depth put back after each.
+            glEnable(GL_BLEND);
+            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            if (!glassDepth_ || glassDepth_->size() != need || glassDepthSamples_ != samples) {
+                QOpenGLFramebufferObjectFormat f;
+                f.setAttachment(QOpenGLFramebufferObject::CombinedDepthStencil);
+                f.setSamples(samples);
+                glassDepth_ = std::make_unique<QOpenGLFramebufferObject>(need, f);
+                glassDepthSamples_ = samples;
+                glBindFramebuffer(GL_FRAMEBUFFER, GLuint(target));
+            }
+            while (glGetError() != GL_NO_ERROR) {}
+            if (glassDepth_->isValid()) copyDepth(GLuint(target), glassDepth_->handle(), GLuint(target));
+            const bool frontSkin = glassDepth_->isValid() && glGetError() == GL_NO_ERROR;  // else: parts drawn whole
+            if (!frontSkin) glassDepth_.reset();
+            for (size_t gi = 0; gi < glass.size(); ++gi) {
+                drawItem(glass[gi], frontSkin);
+                if (frontSkin && gi + 1 < glass.size()) copyDepth(glassDepth_->handle(), GLuint(target), GLuint(target));
+            }
         }
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);

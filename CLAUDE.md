@@ -317,9 +317,14 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
   undimmed, which looked unnatural): background parts below 100 % and the open model's "Make Transparent" parts (25 %) are
   drawn last in `renderScene`, sorted farthest first by the view depth of the nearest corner of their box (background: model
   bounds; parts: `partBox`, worked out once per part; the middle was used in 0.9.2 and flipped the order of a mould around
-  a body when the view turned a little). The depth of the solid parts is copied to `glassDepth_` (same sample count) and
-  blitted back after each see-through part, so one part's front skin never hides another (0.9.2 lacked this: the user saw
-  the inner body vanish behind a see-through mould); if the copy fails the parts are drawn whole. Each one: 1) writes only the depth of its front skin (colour mask off),
+  a body when the view turned a little). 0.9.4: with 2+ see-through parts each is drawn into its own picture (layers,
+  up to 7; with more, neighbours in the sorted order share one): `glassScratch_` (multisampled like the view, starts with
+  the solid parts' depth) is resolved by blit into `GlassLayer` (RGBA8 premultiplied colour + D24S8 depth texture, its front
+  skin), and `kGlassFrag` combines them per pixel, sorted by depth, farthest first (correct for parts inside each other,
+  e.g. a body sticking out of a see-through mould; per-part order flipped while orbiting in 0.9.3). If that fails (no
+  shader, FBO incomplete, GL error) `glassLayersFailed_` switches to the per-part order in the view, with the solid depth
+  copied to `glassDepth_` and blitted back after each part (0.9.3). One see-through part is drawn straight into the view.
+  Each one: 1) writes only the depth of its front skin (colour mask off),
   2) blends its colour where the depth equals that skin (so back/inner faces are left out), 3) draws its edges depth-tested
   against that skin (back edges vanish; open-model transparent parts' edges at 75 %). So everything behind it, edges
   included, is tinted by it. `drawEdges` skips transparent parts with surfaces. Print plates are drawn before the glass.

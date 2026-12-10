@@ -191,6 +191,18 @@ private:
     // see-through part's front skin never hides another (renderScene).
     std::unique_ptr<QOpenGLFramebufferObject> glassDepth_;
     int glassDepthSamples_ = -1;
+    // Several see-through parts: each is drawn into its own picture (colour + depth of its front skin), and these are
+    // combined point by point, farthest first (glassProg_), so the order is right everywhere on the screen.
+    struct GlassLayer {
+        unsigned fbo = 0, color = 0, depth = 0;
+    };
+    std::vector<GlassLayer> glassLayers_;
+    std::unique_ptr<QOpenGLFramebufferObject> glassScratch_;  // a part is drawn here, then copied into its layer
+    int glassScratchSamples_ = -1;
+    bool glassLayersFailed_ = false;  // the graphics driver refused: the simpler way (one order per part) is used
+    QOpenGLShaderProgram glassProg_;
+    bool glassProgOk_ = false;
+    void releaseGlassLayers();
 
     // Print plates (virtual bed under the model)
     struct PlateOutline {
