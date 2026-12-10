@@ -84,7 +84,7 @@ Their licenses are listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt),
 
 CADscout is free, and nothing is unlocked by paying. If it is useful to you, you can support its development with a
 donation on [Buy Me a Coffee](https://www.buymeacoffee.com/luismatias) or [Ko-fi](https://ko-fi.com/oluismatias)
-(also linked in the app: Settings > Support and the About window).
+(also linked in the app, in the About window).
 
 ## Status
 

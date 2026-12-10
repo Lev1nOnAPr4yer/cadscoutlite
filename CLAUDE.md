@@ -77,7 +77,7 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
   not part of Settings) and installed next to the programs (`CMakeLists.txt` `install(FILES ...)`).
 - Qt is used under the LGPL v3 and must stay separate, replaceable DLLs (never link it statically). Same for OpenCASCADE
   (LGPL 2.1 + OCCT exception: keep the "uses Open CASCADE Technology" notice).
-- **Donation buttons** (Buy Me a Coffee, Ko-fi): shown in Settings (first category "Support", the page Settings opens on) and
+- **Donation buttons** (Buy Me a Coffee, Ko-fi): shown only (the Settings "Support" page was removed on the user's request, 0.9.1)
   in the About window, via `src/SupportButtons.cpp`; their web addresses are the two constants in `src/Support.h`
   (set; an empty address would make the button say "not set up yet"). The same links are in README.md (Support section)
   and `.github/FUNDING.yml` (GitHub "Sponsor" button): keep the three in sync. (Store rules, from when the app was in the Microsoft Store: Microsoft Store Policies

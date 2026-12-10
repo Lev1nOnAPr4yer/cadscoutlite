@@ -29,7 +29,6 @@
 #include "Icons.h"
 #include "ModelCache.h"
 #include "ModernStyle.h"
-#include "SupportButtons.h"
 #include "WindowsIntegration.h"
 #include "Translate.h"
 
@@ -253,15 +252,13 @@ SettingsDialog::SettingsDialog(const Controls& initial, int meshQuality, const P
     body->addWidget(scroll, 1);
     root->addLayout(body, 1);
 
-    const int supportCat = addCategory(tx("Support"));  // first category = the page Settings opens on
-    const int generalCat = addCategory(tx("General"));
+    const int generalCat = addCategory(tx("General"));  // first category = the page Settings opens on
     const int controlsCat = addCategory(tx("Controls"));
     const int shortcutsCat = addCategory(tx("Shortcuts"));
     const int meshCat = addCategory(tx("Mesh quality"));
     const int plateCat = addCategory(tx("Print plate"));
     const int backgroundCat = addCategory(tx("Background Part"));
     const int cacheCat = addCategory(tx("Cache"));
-    buildSupportItems(supportCat);
     buildGeneralItems(generalCat);
     buildControlsItems(controlsCat);
     buildShortcutItems(shortcutsCat);
@@ -347,14 +344,6 @@ void SettingsDialog::addWide(int category, const QString& description, QWidget* 
     v->addWidget(control);
     itemsLayout_->addWidget(w);
     items_.push_back({w, category, (categoryNames_[category] + " " + keywords).toLower(), table});
-}
-
-void SettingsDialog::buildSupportItems(int cat) {
-    addWide(cat,
-            tx("CADscout is free software. If it is useful to you, you can support its development with a donation.\n\n"
-               "You pay on the donation website, in your browser. CADscout never sees your payment details, and "
-               "nothing is unlocked in return."),
-            new SupportButtons, "support donate donation coffee buy me a coffee ko-fi kofi tip thanks free");
 }
 
 void SettingsDialog::buildGeneralItems(int cat) {

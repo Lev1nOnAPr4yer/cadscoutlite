@@ -49,7 +49,6 @@ private:
     void addItem(int category, const QString& title, const QString& description, QWidget* control);
     void addWide(int category, const QString& description, QWidget* control, const QString& keywords,
                  QTableWidget* table = nullptr);  // full-width item without a "Category: Title" line
-    void buildSupportItems(int category);
     void buildGeneralItems(int category);  // Lite only
     void buildControlsItems(int category);
     void buildShortcutItems(int category);
