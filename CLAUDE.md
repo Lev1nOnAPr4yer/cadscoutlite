@@ -315,8 +315,11 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
   (`uninstalling_`; late load results are ignored). Not tested on a real PC yet.
 - See-through drawing ("glass", 0.9.2, user request: a see-through part showed all its own edges and every edge behind it
   undimmed, which looked unnatural): background parts below 100 % and the open model's "Make Transparent" parts (25 %) are
-  drawn last in `renderScene`, sorted farthest first by the view depth of their middle (background: model bounds; parts:
-  `partCenter`, worked out once per part). Each one: 1) writes only the depth of its front skin (colour mask off),
+  drawn last in `renderScene`, sorted farthest first by the view depth of the nearest corner of their box (background: model
+  bounds; parts: `partBox`, worked out once per part; the middle was used in 0.9.2 and flipped the order of a mould around
+  a body when the view turned a little). The depth of the solid parts is copied to `glassDepth_` (same sample count) and
+  blitted back after each see-through part, so one part's front skin never hides another (0.9.2 lacked this: the user saw
+  the inner body vanish behind a see-through mould); if the copy fails the parts are drawn whole. Each one: 1) writes only the depth of its front skin (colour mask off),
   2) blends its colour where the depth equals that skin (so back/inner faces are left out), 3) draws its edges depth-tested
   against that skin (back edges vanish; open-model transparent parts' edges at 75 %). So everything behind it, edges
   included, is tinted by it. `drawEdges` skips transparent parts with surfaces. Print plates are drawn before the glass.

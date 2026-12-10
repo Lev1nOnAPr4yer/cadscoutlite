@@ -125,9 +125,10 @@ private:
     // Which lines drawEdges draws: all, only the outlines of surfaces, or only drawing lines (parts without surfaces).
     enum class EdgeSet { All, SurfaceEdges, LinesOnly };
     void drawEdges(EdgeSet set = EdgeSet::All);  // skips hidden parts' lines and transparent parts' edges
-    QVector3D partCenter(size_t part);  // middle of a part's box (worked out once, for sorting see-through parts)
-    std::vector<QVector3D> partCenters_;
-    std::vector<char> partCenterKnown_;
+    // A part's box (worked out once, for sorting see-through parts); false when it has no surfaces.
+    bool partBox(size_t part, QVector3D& lo, QVector3D& hi);
+    std::vector<std::pair<QVector3D, QVector3D>> partBoxes_;
+    std::vector<char> partBoxKnown_;  // 0 not yet, 1 known, 2 no surfaces
 
     // Background parts (see setBackgroundModels), each with its own graphics card buffers.
     struct RefMesh {
@@ -186,6 +187,10 @@ private:
     QOpenGLBuffer edgeVbo_{QOpenGLBuffer::VertexBuffer};
     int edgeVertexCount_ = 0;
     std::unique_ptr<QOpenGLFramebufferObject> pickFbo_;
+    // Copy of the depth of the solid parts while see-through parts are drawn: restored after each one, so that one
+    // see-through part's front skin never hides another (renderScene).
+    std::unique_ptr<QOpenGLFramebufferObject> glassDepth_;
+    int glassDepthSamples_ = -1;
 
     // Print plates (virtual bed under the model)
     struct PlateOutline {

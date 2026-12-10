@@ -102,6 +102,7 @@ Viewport::~Viewport() {
     refs_.clear();
     releasePlateGpu();
     pickFbo_.reset();
+    glassDepth_.reset();
     doneCurrent();
 }
 
@@ -303,8 +304,8 @@ void Viewport::setModel(std::shared_ptr<Model> model, bool keepView, bool keepCa
     const size_t count = model_ ? model_->parts.size() : 0;
     hidden_.assign(count, char(0));
     hiddenWasTransparent_.assign(count, char(0));
-    partCenters_.assign(count, QVector3D());
-    partCenterKnown_.assign(count, char(0));
+    partBoxes_.assign(count, {});
+    partBoxKnown_.assign(count, char(0));
     hiddenCount_ = 0;
     transparentCount_ = 0;
     std::map<std::string, size_t> used;  // parts with the same name take the old states in turn
@@ -768,25 +769,28 @@ void Viewport::drawRefMeshes(const QMatrix4x4& mvp, const QMatrix4x4& view, RefP
     meshProg_.release();
 }
 
-QVector3D Viewport::partCenter(size_t part) {
-    if (!model_ || part >= model_->parts.size() || part >= partCenters_.size()) return target_;
-    if (partCenterKnown_[part]) return partCenters_[part];
-    constexpr float kInf = std::numeric_limits<float>::infinity();
-    QVector3D lo(kInf, kInf, kInf), hi(-kInf, -kInf, -kInf);
-    for (const PartRange& r : model_->parts[part].ranges) {
-        if (r.batch < 0 || size_t(r.batch) >= model_->batches.size()) continue;
-        const MeshBatch& b = model_->batches[size_t(r.batch)];
-        for (uint32_t i = r.start; i < r.start + r.count && i < b.indices.size(); ++i) {
-            const size_t v = size_t(b.indices[i]) * 6;  // position xyz, normal xyz
-            if (v + 2 >= b.vertices.size()) continue;
-            const QVector3D q(b.vertices[v], b.vertices[v + 1], b.vertices[v + 2]);
-            lo = QVector3D(std::min(lo.x(), q.x()), std::min(lo.y(), q.y()), std::min(lo.z(), q.z()));
-            hi = QVector3D(std::max(hi.x(), q.x()), std::max(hi.y(), q.y()), std::max(hi.z(), q.z()));
+bool Viewport::partBox(size_t part, QVector3D& lo, QVector3D& hi) {
+    if (!model_ || part >= model_->parts.size() || part >= partBoxes_.size()) return false;
+    if (!partBoxKnown_[part]) {
+        constexpr float kInf = std::numeric_limits<float>::infinity();
+        QVector3D a(kInf, kInf, kInf), b(-kInf, -kInf, -kInf);
+        for (const PartRange& r : model_->parts[part].ranges) {
+            if (r.batch < 0 || size_t(r.batch) >= model_->batches.size()) continue;
+            const MeshBatch& m = model_->batches[size_t(r.batch)];
+            for (uint32_t i = r.start; i < r.start + r.count && i < m.indices.size(); ++i) {
+                const size_t v = size_t(m.indices[i]) * 6;  // position xyz, normal xyz
+                if (v + 2 >= m.vertices.size()) continue;
+                const QVector3D q(m.vertices[v], m.vertices[v + 1], m.vertices[v + 2]);
+                a = QVector3D(std::min(a.x(), q.x()), std::min(a.y(), q.y()), std::min(a.z(), q.z()));
+                b = QVector3D(std::max(b.x(), q.x()), std::max(b.y(), q.y()), std::max(b.z(), q.z()));
+            }
         }
+        partBoxes_[part] = {a, b};
+        partBoxKnown_[part] = a.x() <= b.x() ? 1 : 2;
     }
-    partCenters_[part] = lo.x() <= hi.x() ? (lo + hi) * 0.5f : target_;
-    partCenterKnown_[part] = 1;
-    return partCenters_[part];
+    lo = partBoxes_[part].first;
+    hi = partBoxes_[part].second;
+    return partBoxKnown_[part] == 1;
 }
 
 void Viewport::drawEdges(EdgeSet set) {
@@ -966,21 +970,29 @@ void Viewport::renderScene() {
     struct Glass {
         RefMesh* ref;  // a background part, or nullptr for the open model's part below
         int part;
-        float z;       // depth of its middle in view space (more negative = farther away)
+        float z;       // view-space depth of the nearest corner of its box (more negative = farther away)
+    };
+    // Sorted by the nearest corner, not the middle: a part that surrounds another (a mould around a body) then always
+    // comes after it, so its tint lies over the inner part.
+    auto nearestZ = [&](const QVector3D& lo, const QVector3D& hi) {
+        float z = -std::numeric_limits<float>::infinity();
+        for (int c = 0; c < 8; ++c)
+            z = std::max(z, view.map(QVector3D(c & 1 ? hi.x() : lo.x(), c & 2 ? hi.y() : lo.y(), c & 4 ? hi.z() : lo.z())).z());
+        return z;
     };
     std::vector<Glass> glass;
     if (refSeeThrough)
         for (auto& r : refs_) {
             if (refAlpha(*r) >= 0.995f || !r->model) continue;
             const Model& m = *r->model;
-            const QVector3D c((m.boundsMin[0] + m.boundsMax[0]) * 0.5f, (m.boundsMin[1] + m.boundsMax[1]) * 0.5f,
-                              (m.boundsMin[2] + m.boundsMax[2]) * 0.5f);
-            glass.push_back({r.get(), -1, view.map(c).z()});
+            glass.push_back({r.get(), -1, nearestZ(QVector3D(m.boundsMin[0], m.boundsMin[1], m.boundsMin[2]),
+                                                   QVector3D(m.boundsMax[0], m.boundsMax[1], m.boundsMax[2]))});
         }
     if (transparentCount_ > 0 && model_)
-        for (size_t i = 0; i < model_->parts.size() && i < hidden_.size(); ++i)
-            if (hidden_[i] == 2 && !model_->parts[i].ranges.empty())
-                glass.push_back({nullptr, int(i), view.map(partCenter(i)).z()});
+        for (size_t i = 0; i < model_->parts.size() && i < hidden_.size(); ++i) {
+            QVector3D lo, hi;
+            if (hidden_[i] == 2 && partBox(i, lo, hi)) glass.push_back({nullptr, int(i), nearestZ(lo, hi)});
+        }
     std::stable_sort(glass.begin(), glass.end(), [](const Glass& a, const Glass& b) { return a.z < b.z; });
     if (!glass.empty()) {
         glEnable(GL_BLEND);
@@ -988,7 +1000,37 @@ void Viewport::renderScene() {
         // transparent background gets correct (premultiplied) pixels and solid parts behind stay fully opaque.
         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         const QVector3D edgeColor = dark_ ? QVector3D(0.02f, 0.02f, 0.03f) : QVector3D(0.08f, 0.08f, 0.10f);
-        for (const Glass& g : glass) {
+        // Each part's front skin is found with the depth buffer, which would then hide the parts drawn after it. So the
+        // depth of the solid parts is copied first and put back after each see-through part.
+        GLint target = 0, samples = 0, vp[4] = {0, 0, 0, 0};
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &target);
+        glGetIntegerv(GL_SAMPLES, &samples);
+        glGetIntegerv(GL_VIEWPORT, vp);
+        const int x0 = vp[0], y0 = vp[1], x1 = vp[0] + vp[2], y1 = vp[1] + vp[3];
+        bool frontSkin = true;  // false: the copy failed; parts are then drawn whole (all faces), never hiding others
+        auto copyDepth = [&](GLuint from, GLuint to) {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, from);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to);
+            glBlitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+            glBindFramebuffer(GL_FRAMEBUFFER, GLuint(target));
+        };
+        if (glass.size() > 1) {
+            const QSize need(x1, y1);
+            if (!glassDepth_ || glassDepth_->size() != need || glassDepthSamples_ != samples) {
+                QOpenGLFramebufferObjectFormat f;
+                f.setAttachment(QOpenGLFramebufferObject::CombinedDepthStencil);
+                f.setSamples(samples);
+                glassDepth_ = std::make_unique<QOpenGLFramebufferObject>(need, f);
+                glassDepthSamples_ = samples;
+                glBindFramebuffer(GL_FRAMEBUFFER, GLuint(target));
+            }
+            while (glGetError() != GL_NO_ERROR) {}
+            if (glassDepth_->isValid()) copyDepth(GLuint(target), glassDepth_->handle());
+            frontSkin = glassDepth_->isValid() && glGetError() == GL_NO_ERROR;
+            if (!frontSkin) glassDepth_.reset();
+        }
+        for (size_t gi = 0; gi < glass.size(); ++gi) {
+            const Glass& g = glass[gi];
             const float alpha = g.ref ? refAlpha(*g.ref) : 0.25f;
             auto surfaces = [&] {
                 meshProg_.bind();
@@ -1018,9 +1060,11 @@ void Viewport::renderScene() {
             // 1. Only the depth of the part's front skin (no colour yet).
             glEnable(GL_POLYGON_OFFSET_FILL);
             glPolygonOffset(1.f, 1.f);
-            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-            glDepthMask(GL_TRUE);
-            surfaces();
+            if (frontSkin) {
+                glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+                glDepthMask(GL_TRUE);
+                surfaces();
+            }
             // 2. Its colour, on that front skin only: the back and inner faces lie behind it and are left out.
             glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
             glDepthMask(GL_FALSE);
@@ -1046,6 +1090,7 @@ void Viewport::renderScene() {
                     lineProg_.release();
                 }
             }
+            if (frontSkin && gi + 1 < glass.size()) copyDepth(glassDepth_->handle(), GLuint(target));
         }
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
