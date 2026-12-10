@@ -33,8 +33,9 @@ How it works:
 - `ViewCube` – clickable orientation cube in the corner (Z is up).
 - Mouse drags (both apps): the mode (orbit / pan / zoom) is re-checked on every mouse move (`Viewport::mouseMoveEvent`), so pressing
   or releasing Shift/Ctrl/Alt while the button is held switches mode at once, as in SolidWorks (`beginDrag` re-sets the pivot).
-- `Controls.h` – mouse bindings ("CAD" default: middle = orbit, shift+middle = pan, right = zoom; or "classic"),
-  saved with QSettings.
+- `Controls.h` – mouse bindings, saved with QSettings. Default since 0.5.0 = the old "classic" layout (left = orbit,
+  right = pan, middle = zoom, Ctrl+left = roll); the CAD/Classic preset buttons were removed on the user's request (single
+  bindings are still changed with the pencil in Settings > Controls).
 - `SettingsDialog` – searchable settings for mouse controls and mesh quality.
 - `Icons.h` + `resources/icons/` – Tabler SVG icons (MIT), recoloured for the theme.
 
@@ -248,7 +249,7 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
   2. Rotate (roll) the view: Ctrl + left drag (`Controls::roll`, 4th editable row "Rotate view (roll)" in Settings >
      Controls, saved as `controls/roll_button` / `roll_modifier`). `Drag::Roll` in `Viewport::mouseMoveEvent` turns the camera
      about its line of sight through `target_` by the angle the cursor moved around the centre of the view (like a dial),
-     ignoring moves within 8 px of the centre. The user uses the "Classic" preset (left = orbit), so Ctrl+left is free.
+     ignoring moves within 8 px of the centre. The user uses the classic layout (left = orbit), so Ctrl+left is free.
   3. Background parts (a list since 0.5.0): Settings > Background Part has the list (a row per part: path, folder button =
      choose another file, minus = remove; "Add Part..." adds one or more), a shared opacity 5-100 % and a shared "show" switch
      (QSettings `background/paths` (string list; the old single `background/path` is moved into it by `backgroundPartPaths()`
@@ -280,4 +281,20 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
   3. Always: `HKCU\Software\Classes\Applications\CADscoutLite.exe` (FriendlyAppName "CADscout Lite", icon, open command,
      SupportedTypes), so "Open with" shows the proper name and a type set to "always open with" keeps working after the folder
      moved. Never removed (removing it would break the user's file type choices).
-  Values are only written when different; `SHChangeNotify(SHCNE_ASSOCCHANGED)` after a change. Not tested on a real PC yet.
+  4. Old entries: an "Open with" choice made for another copy of CADscoutLite.exe (0.4, or before the folder moved) leaves a
+     ProgId such as `stp_auto_file` pointing at the old exe; it showed as a second, broken "CADscout Lite" in "Open with".
+     `repointOldEntries` points such ProgIds (found through `.ext` default and both `OpenWithProgids` lists) at this exe and
+     removes them from the `OpenWithProgids` lists. The cause was not confirmed on the user's PC (guess from the symptom).
+  Values are only written when different; `SHChangeNotify(SHCNE_ASSOCCHANGED)` after a change. Right-click entry and Start
+  menu confirmed working by the user (0.5.0).
+- Uninstall (0.5.0, Settings > General "Uninstall CADscout...", confirmation box): `MainWindow::uninstall` cancels and waits
+  for all loads, then `WindowsIntegration::uninstall` removes the right-click entry, Start menu shortcut, `Applications\
+  CADscoutLite.exe`, our ProgIds, `UserChoice` entries that point at them, `OpenWithList` entries, the settings key
+  (`HKCU\Software\CADscout\CADscout Lite`, then `CADscout` if empty), `%LOCALAPPDATA%\CADscout\CADscout Lite` (cache) and
+  `%TEMP%\CADscout`, and starts a hidden PowerShell script (`%TEMP%\CADscout-uninstall-<pid>.ps1`, deletes itself) that waits
+  until no process runs from the program folder (max 2 min), deletes exactly the files in `CADscoutLite-files.txt`, then
+  empty folders. That list is written by the last `install(CODE ...)` rule in `CMakeLists.txt` (keep it last); without it
+  (unpackaged build) the folder is left and the user is told to delete it. The app then quits without saving anything
+  (`uninstalling_`; late load results are ignored). Not tested on a real PC yet.
+- "Drop a 3D model here" (`hint_`, `MainWindow::updateHint`) only shows on an empty view: not while loading and not while
+  background parts are shown.

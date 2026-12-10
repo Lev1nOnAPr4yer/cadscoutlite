@@ -2,8 +2,15 @@
 
 #include "Formats.h"
 
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QStandardPaths>
 #include <iterator>
+#include <set>
 #include <string>
+#include <vector>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -64,6 +71,86 @@ bool writeString(const std::wstring& key, const wchar_t* name, const std::wstrin
 bool removeKey(const std::wstring& key) {
     if (!keyExists(key)) return false;
     return RegDeleteTreeW(HKEY_CURRENT_USER, key.c_str()) == ERROR_SUCCESS;
+}
+
+bool removeValue(const std::wstring& key, const std::wstring& name) {
+    return RegDeleteKeyValueW(HKEY_CURRENT_USER, key.c_str(), name.c_str()) == ERROR_SUCCESS;
+}
+
+// Names (and string data) of the values of a key.
+std::vector<std::pair<std::wstring, std::wstring>> values(const std::wstring& key) {
+    std::vector<std::pair<std::wstring, std::wstring>> out;
+    HKEY h = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, key.c_str(), 0, KEY_READ, &h) != ERROR_SUCCESS) return out;
+    for (DWORD i = 0;; ++i) {
+        wchar_t name[512];
+        DWORD nameLength = DWORD(std::size(name));
+        BYTE data[2048] = {};
+        DWORD dataBytes = sizeof(data) - sizeof(wchar_t);
+        DWORD type = 0;
+        const LONG r = RegEnumValueW(h, i, name, &nameLength, nullptr, &type, data, &dataBytes);
+        if (r == ERROR_NO_MORE_ITEMS) break;
+        if (r != ERROR_SUCCESS) continue;  // too long for the buffers: not one of ours
+        out.emplace_back(std::wstring(name, nameLength),
+                         type == REG_SZ || type == REG_EXPAND_SZ ? std::wstring(reinterpret_cast<const wchar_t*>(data)) : std::wstring());
+    }
+    RegCloseKey(h);
+    return out;
+}
+
+std::wstring fileNameOf(const std::wstring& path) { return path.substr(path.find_last_of(L"\\/") + 1); }
+
+// The program a shell command starts: "C:\x\app.exe" "%1" -> C:\x\app.exe
+std::wstring programOf(const std::wstring& command) {
+    size_t start = command.find_first_not_of(L' ');
+    if (start == std::wstring::npos) return {};
+    if (command[start] == L'"') {
+        const size_t end = command.find(L'"', start + 1);
+        return command.substr(start + 1, end == std::wstring::npos ? std::wstring::npos : end - start - 1);
+    }
+    const size_t end = command.find(L' ', start);
+    return command.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start);
+}
+
+std::wstring extKey(const QString& ext) { return L"Software\\Classes\\." + ext.toStdWString(); }
+std::wstring fileExtsKey(const QString& ext) {
+    return L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\." + ext.toStdWString();
+}
+
+// File-type ProgIds of the current user that open a file with a program named like ours (CADscoutLite.exe), for example
+// "stp_auto_file", which Windows makes when "Open with > Choose another app" picks the exe.
+std::set<std::wstring> ourProgIds(const QString& ext, const std::wstring& exe) {
+    std::set<std::wstring> candidates;
+    std::wstring def;
+    if (readString(extKey(ext), nullptr, def) && !def.empty()) candidates.insert(def);
+    for (const auto& [name, data] : values(extKey(ext) + L"\\OpenWithProgids")) candidates.insert(name);
+    for (const auto& [name, data] : values(fileExtsKey(ext) + L"\\OpenWithProgids")) candidates.insert(name);
+    std::set<std::wstring> ours;
+    for (const std::wstring& id : candidates) {
+        if (id.empty() || _wcsnicmp(id.c_str(), L"Applications\\", 13) == 0 || _wcsnicmp(id.c_str(), L"AppX", 4) == 0) continue;
+        std::wstring command;
+        if (!readString(L"Software\\Classes\\" + id + L"\\shell\\open\\command", nullptr, command)) continue;
+        if (_wcsicmp(fileNameOf(programOf(command)).c_str(), fileNameOf(exe).c_str()) == 0) ours.insert(id);
+    }
+    return ours;
+}
+
+void dropFromOpenWith(const QString& ext, const std::wstring& id) {
+    removeValue(extKey(ext) + L"\\OpenWithProgids", id);
+    removeValue(fileExtsKey(ext) + L"\\OpenWithProgids", id);
+}
+
+// An older copy of the exe (another folder, or 0.4 before the program registered itself): its file-type entries now start
+// this exe, and they leave the "Open with" list, where the program's own entry already stands.
+bool repointOldEntries(const std::wstring& exe) {
+    bool changed = false;
+    for (const QString& ext : modelExtensions()) {
+        for (const std::wstring& id : ourProgIds(ext, exe)) {
+            changed |= writeString(L"Software\\Classes\\" + id + L"\\shell\\open\\command", nullptr, quoted(exe) + L" \"%1\"");
+            dropFromOpenWith(ext, id);
+        }
+    }
+    return changed;
 }
 
 // "View with CADscout" for every model file type. SystemFileAssociations adds the entry whatever program opens the type.
@@ -149,8 +236,105 @@ void apply(bool explorerMenu, bool startMenu) {
     if (exe.empty()) return;
     bool changed = updateExplorerMenu(explorerMenu, exe);
     changed |= updateApplicationEntry(exe);
+    changed |= repointOldEntries(exe);
     if (changed) SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);  // Explorer re-reads the menus
     updateStartMenu(startMenu, exe);
+}
+
+QString programFolder() { return QDir::toNativeSeparators(QFileInfo(QString::fromStdWString(exePath())).absolutePath()); }
+
+bool uninstall() {
+    const std::wstring exe = exePath();
+    const std::wstring exeName = fileNameOf(exe);
+
+    // Explorer, Start menu and "Open with".
+    updateExplorerMenu(false, exe);
+    updateStartMenu(false, exe);
+    const std::wstring appId = L"Applications\\" + exeName;
+    for (const QString& ext : modelExtensions()) {
+        std::set<std::wstring> ids = ourProgIds(ext, exe);
+        for (const std::wstring& id : ids) {
+            dropFromOpenWith(ext, id);
+            std::wstring def;
+            if (readString(extKey(ext), nullptr, def) && _wcsicmp(def.c_str(), id.c_str()) == 0) removeValue(extKey(ext), L"");
+            removeKey(L"Software\\Classes\\" + id);
+        }
+        ids.insert(appId);
+        // "Always open with CADscout": Windows asks again next time.
+        for (const wchar_t* choice : {L"\\UserChoice", L"\\UserChoiceLatest"}) {
+            std::wstring progId;
+            if (readString(fileExtsKey(ext) + choice, L"ProgId", progId))
+                for (const std::wstring& id : ids)
+                    if (_wcsicmp(progId.c_str(), id.c_str()) == 0) removeKey(fileExtsKey(ext) + choice);
+        }
+        // The recently used programs of "Open with" (letters a, b, ... and their order in MRUList).
+        const std::wstring list = fileExtsKey(ext) + L"\\OpenWithList";
+        std::wstring order;
+        readString(list, L"MRUList", order);
+        for (const auto& [name, data] : values(list)) {
+            if (name.size() != 1 || _wcsicmp(data.c_str(), exeName.c_str()) != 0) continue;
+            removeValue(list, name);
+            const size_t at = order.find(name[0]);
+            if (at != std::wstring::npos) order.erase(at, 1);
+            writeString(list, L"MRUList", order);
+        }
+    }
+    removeKey(L"Software\\Classes\\" + appId);
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+
+    // Settings (QSettings: HKCU\Software\<organization>\<application>), then the organization key if nothing else is in it.
+    const std::wstring org = L"Software\\" + QCoreApplication::organizationName().toStdWString();
+    removeKey(org + L"\\" + QCoreApplication::applicationName().toStdWString());
+    RegDeleteKeyW(HKEY_CURRENT_USER, org.c_str());  // fails (and keeps it) while it still has other entries
+
+    // Cache and temporary files.
+    const QString data = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);  // ...\CADscout\CADscout Lite
+    QDir(data).removeRecursively();
+    QDir().rmdir(QFileInfo(data).absolutePath());  // ...\CADscout, only when empty
+    QDir(QDir::tempPath() + "/CADscout").removeRecursively();
+
+    // The program's own files: a hidden PowerShell script waits until every CADscout window of this folder has closed.
+    const QString dir = programFolder();
+    if (!QFileInfo::exists(dir + "\\CADscoutLite-files.txt")) return false;
+    QString quotedDir = dir;
+    quotedDir.replace("'", "''");
+    const QString script = QDir::toNativeSeparators(QDir::tempPath() + QString("/CADscout-uninstall-%1.ps1")
+                                                                           .arg(QCoreApplication::applicationPid()));
+    const QString text = QString(
+        "$ErrorActionPreference = 'SilentlyContinue'\r\n"
+        "$dir = '%1'\r\n"
+        "$deadline = (Get-Date).AddMinutes(2)\r\n"
+        "while ((Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($dir + '\\', 'OrdinalIgnoreCase') }) -and "
+        "(Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }\r\n"
+        "Start-Sleep -Milliseconds 500\r\n"
+        "$list = Join-Path $dir 'CADscoutLite-files.txt'\r\n"
+        "foreach ($f in Get-Content -LiteralPath $list -Encoding UTF8) { if ($f.Trim()) { Remove-Item -LiteralPath (Join-Path $dir $f.Trim()) -Force } }\r\n"
+        "Remove-Item -LiteralPath $list -Force\r\n"
+        "Get-ChildItem -LiteralPath $dir -Directory -Recurse | Sort-Object { $_.FullName.Length } -Descending | "
+        "Where-Object { -not (Get-ChildItem -LiteralPath $_.FullName -Force) } | Remove-Item -Force\r\n"
+        "if (-not (Get-ChildItem -LiteralPath $dir -Force)) { Remove-Item -LiteralPath $dir -Force }\r\n"
+        "Remove-Item -LiteralPath $PSCommandPath -Force\r\n").arg(quotedDir);
+    QFile f(script);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
+    f.write("\xEF\xBB\xBF");  // UTF-8 with BOM, so Windows PowerShell reads non-English folder names correctly
+    f.write(text.toUtf8());
+    f.close();
+
+    wchar_t windows[MAX_PATH] = {};
+    GetSystemWindowsDirectoryW(windows, MAX_PATH);
+    const std::wstring powershell = std::wstring(windows) + L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+    std::wstring command = quoted(powershell) + L" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File " +
+                           quoted(script.toStdWString());
+    const std::wstring temp = QDir::toNativeSeparators(QDir::tempPath()).toStdWString();
+    STARTUPINFOW si = {};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(powershell.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                        temp.c_str(), &si, &pi))
+        return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
 }
 
 }  // namespace WindowsIntegration

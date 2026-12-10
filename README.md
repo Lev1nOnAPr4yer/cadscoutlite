@@ -12,15 +12,15 @@ anywhere and run `CADscoutLite.exe` (no installer; the zip holds every DLL it ne
 
 ## What CADscout Lite does
 
-- **Look around:** orbit, pan and zoom with CAD-style mouse controls (changeable in Settings), rotate the view around
-  the screen centre with Ctrl + left drag, fit, isometric view, perspective on/off, light and dark theme.
+- **Look around:** left drag orbits, right drag pans, middle drag or the wheel zooms (changeable in Settings), Ctrl + left
+  drag rotates the view around the screen centre, fit, isometric view, perspective on/off, light and dark theme.
 - **Compare versions:** the Left/Right arrow keys keep the camera angle when they open the next file, and
   **background parts** (a list in Settings > Background Part, or "Add as Background Part" in the file name menu) stay in
   the view whatever file is open, at the opacity you choose; the B key shows or hides them. They are always kept in the
   cache, so they appear quickly at every start.
 - **Feels installed:** "View with CADscout" in Explorer's right-click menu (on Windows 11 under "Show more options"), a
   Start menu entry that Windows search finds, and the proper name in "Open with" (each can be switched off in
-  Settings > General).
+  Settings > General). Settings > General > Uninstall removes the program and everything it saved.
 - **Fast:** STEP files are repaired on all processor cores, and models that took a while to load are kept in a cache,
   so opening them again is almost instant.
 - **Parts:** click a part to see its name and size; right-click to hide it, show only it or make it transparent.

@@ -823,7 +823,12 @@ void MainWindow::openAbout() {
 void MainWindow::openSettings() {
     SettingsDialog dlg(viewport_->controls(), QSettings().value("mesh/quality", 1).toInt(), viewport_->plateSettings(),
                        this);
-    if (dlg.exec() == QDialog::Accepted) {
+    const int result = dlg.exec();
+    if (dlg.uninstallRequested()) {
+        uninstall();
+        return;
+    }
+    if (result == QDialog::Accepted) {
         const Controls c = dlg.controls();
         c.save();
         viewport_->setControls(c);
@@ -842,7 +847,7 @@ void MainWindow::openSettings() {
         QSettings().setValue("background/visible", dlg.backgroundVisible());
         viewport_->setBackgroundOpacity(float(dlg.backgroundOpacity()) / 100.f);
         viewport_->setBackgroundVisible(dlg.backgroundVisible());
-        loadBackgrounds();  // added / removed parts, or all of them after a change of the mesh quality
+        loadBackgrounds();  // also updates the hint  // added / removed parts, or all of them after a change of the mesh quality
         QSettings().setValue("windows/explorerMenu", dlg.explorerMenu());
         QSettings().setValue("windows/startMenu", dlg.startMenu());
         WindowsIntegration::apply(dlg.explorerMenu(), dlg.startMenu());
@@ -858,8 +863,27 @@ void MainWindow::openSettings() {
     }
 }
 
+void MainWindow::uninstall() {
+    // Stop every load first, so nothing writes into the cache while it is deleted.
+    uninstalling_ = true;
+    if (progress_) progress_->cancel = true;
+    for (auto& [path, job] : refJobs_) job.progress->cancel = true;
+    QApplication::setOverrideCursor(Qt::BusyCursor);
+    if (loader_) loader_->wait();
+    for (const QPointer<QThread>& t : refLoaders_)
+        if (t) t->wait();
+    const bool filesScheduled = WindowsIntegration::uninstall();
+    QApplication::restoreOverrideCursor();
+    QMessageBox::information(
+        this, tx("Uninstall CADscout"),
+        filesScheduled ? tx("CADscout Lite was removed. Its program folder is deleted a moment after it closes.")
+                       : tx("CADscout's settings, cache and Windows entries were removed. This copy has no list of its "
+                            "files, so please delete the program folder yourself:\n%1").arg(WindowsIntegration::programFolder()));
+    QApplication::quit();
+}
+
 void MainWindow::closeEvent(QCloseEvent* e) {
-    QSettings().setValue("window/geometry", saveGeometry());
+    if (!uninstalling_) QSettings().setValue("window/geometry", saveGeometry());
     QMainWindow::closeEvent(e);
 }
 
@@ -1180,6 +1204,7 @@ void MainWindow::startBackgroundLoad(const QString& path, int quality) {
 }
 
 void MainWindow::onBackgroundLoaded(std::shared_ptr<Model> model, const QString& path, const QString& error, int id) {
+    if (uninstalling_) return;
     const auto job = refJobs_.find(path);
     if (job == refJobs_.end() || job->second.id != id) return;  // removed from the list, or read again meanwhile
     refJobs_.erase(job);
@@ -1210,6 +1235,12 @@ void MainWindow::showBackgrounds() {
         if (it != refModels_.end()) models.push_back(it->second);
     }
     viewport_->setBackgroundModels(models);
+    updateHint();
+}
+
+void MainWindow::updateHint() {
+    // "Drop a 3D model here": only on an empty view (not over the background parts, not while a file loads).
+    hint_->setVisible(!loading_ && !viewport_->hasModel() && !(viewport_->hasBackground() && viewport_->backgroundVisible()));
 }
 
 void MainWindow::toggleBackground() {
@@ -1220,6 +1251,7 @@ void MainWindow::toggleBackground() {
     const bool on = !viewport_->backgroundVisible();
     viewport_->setBackgroundVisible(on);
     QSettings().setValue("background/visible", on);
+    updateHint();
     flashStatus(on ? tx("Background parts shown") : tx("Background parts hidden"));
 }
 
@@ -1486,6 +1518,7 @@ void MainWindow::openFile(const QString& path) {
 
 void MainWindow::onLoaded(std::shared_ptr<Model> model, const QString& path, const QString& error, bool keepView,
                           const QString& source, int skipped) {
+    if (uninstalling_) return;  // results that arrive while the uninstall message is open
     Q_UNUSED(source);
     Q_UNUSED(skipped);
     QApplication::restoreOverrideCursor();
@@ -1501,13 +1534,13 @@ void MainWindow::onLoaded(std::shared_ptr<Model> model, const QString& path, con
     if (error == kCancelled) {  // Cancel pressed: nothing changes, the model shown before stays
         currentFile_ = previousFile_;
         zipEntry_ = previousZipEntry_;
-        hint_->setVisible(!viewport_->hasModel());
+        updateHint();
         layoutOverlays();
         setStatus(viewport_->hasModel() ? tx("Loading cancelled - %1").arg(info_) : tx("Loading cancelled"));
         return;
     }
     if (!model) {
-        hint_->setVisible(!viewport_->hasModel());
+        updateHint();
         layoutOverlays();
         if (keepView) {  // a reload (the file may still be being written): keep showing the old model, no pop-up
             setStatus(tx("Could not reload %1 - still showing the previous version").arg(shownName(path)));

@@ -1,4 +1,5 @@
 #pragma once
+#include <QString>
 
 // Makes the portable program feel installed, without an installer. Everything is written for the current Windows user only
 // (no administrator rights) and points at the exe that is running, so moving the program folder and starting it once from
@@ -9,6 +10,16 @@ namespace WindowsIntegration {
 // startMenu: a "CADscout Lite" shortcut in the Start menu, which is also what Windows search finds (Settings > General).
 // Always: the program's name, icon and command for Windows' "Open with" list, so a file type set to open with CADscout keeps
 // working after the folder moved. Adds, updates or removes entries only where they differ from what is wanted.
+// Also repoints file-type entries that Windows made for an older copy of CADscoutLite.exe (an "Open with" choice made before
+// 0.5.0 or before the folder moved) to this exe and drops them from the "Open with" list, so it shows CADscout only once.
 void apply(bool explorerMenu, bool startMenu);
+
+// Settings > General > Uninstall: removes everything CADscout put on the PC for this user (right-click entry, Start menu
+// shortcut, "Open with" entries, settings, cache, temporary files) and starts a hidden helper that deletes the program's own
+// files once every CADscout window from this folder has closed. Only the files listed in CADscoutLite-files.txt (written
+// at packaging) are deleted, then the folder if it is empty. Returns false when there is no such list (a build that was not
+// packaged): then the program folder is left for the user to delete.
+bool uninstall();
+QString programFolder();  // folder of the running exe (native separators)
 
 }  // namespace WindowsIntegration

@@ -30,6 +30,7 @@ public:
     bool useInches() const;   // Lite only
     bool explorerMenu() const;  // "View with CADscout" in the Explorer right-click menu
     bool startMenu() const;     // Start menu shortcut (Windows search) and the "Open with" name
+    bool uninstallRequested() const { return uninstallRequested_; }  // "Uninstall" confirmed (the dialog was closed)
     bool cacheEnabled() const;
     int cacheLimitMegabytes() const;
     double cacheMinSeconds() const;
@@ -85,6 +86,7 @@ private:
     QComboBox* units_ = nullptr;   // Lite: sizes in millimetres or inches
     QCheckBox* explorerMenu_ = nullptr;
     QCheckBox* startMenu_ = nullptr;
+    bool uninstallRequested_ = false;
     QComboBox* quality_;
     QCheckBox* cacheOn_ = nullptr;
     QComboBox* cacheLimit_ = nullptr;

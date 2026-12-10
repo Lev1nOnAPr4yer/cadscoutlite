@@ -9,22 +9,15 @@ struct Binding {
     Qt::KeyboardModifier modifier = Qt::NoModifier;
 };
 
+// Defaults ("classic" layout, user request in 0.5.0): left = orbit, right = pan, middle = zoom. There are no presets any more;
+// single bindings are changed in Settings > Controls.
 struct Controls {
-    Binding orbit{Qt::MiddleButton, Qt::NoModifier};
-    Binding pan{Qt::MiddleButton, Qt::ShiftModifier};
-    Binding zoom{Qt::RightButton, Qt::NoModifier};  // drag-zoom; the wheel always zooms
+    Binding orbit{Qt::LeftButton, Qt::NoModifier};
+    Binding pan{Qt::RightButton, Qt::NoModifier};
+    Binding zoom{Qt::MiddleButton, Qt::NoModifier};  // drag-zoom; the wheel always zooms
     // Rotates the view around the line of sight (turns the picture on the screen like a dial), keeps the model's tilt.
     Binding roll{Qt::LeftButton, Qt::ControlModifier};
     bool invertWheel = false;
-
-    static Controls cad() { return Controls{}; }
-    static Controls classic() {
-        Controls c;
-        c.orbit = {Qt::LeftButton, Qt::NoModifier};
-        c.pan = {Qt::RightButton, Qt::NoModifier};
-        c.zoom = {Qt::MiddleButton, Qt::NoModifier};
-        return c;
-    }
 
     void save() const {
         QSettings s;
@@ -41,7 +34,7 @@ struct Controls {
     static Controls load() {
         QSettings s;
         s.beginGroup("controls");
-        Controls c = cad();
+        Controls c;
         Binding* all[4] = {&c.orbit, &c.pan, &c.zoom, &c.roll};
         const char* names[4] = {"orbit", "pan", "zoom", "roll"};
         for (int i = 0; i < 4; ++i) {

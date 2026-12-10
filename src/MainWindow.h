@@ -79,7 +79,9 @@ private:
     void startBackgroundLoad(const QString& path, int quality);
     void onBackgroundLoaded(std::shared_ptr<Model> model, const QString& path, const QString& error, int id);
     void showBackgrounds();       // hands the loaded parts to the view, in the order of the list
+    void updateHint();            // "Drop a 3D model here" only when the view is empty
     void toggleBackground();      // key B: show / hide them
+    void uninstall();             // Settings > General > Uninstall (confirmed there): removes everything, then quits
     void useAsBackground();       // top bar menu: adds the open file to the background parts
     void rememberRecent(const QString& path);
     void showRecentMenu();
@@ -133,7 +135,8 @@ private:
     std::map<QString, std::shared_ptr<Model>> refModels_;    // loaded background parts by path
     std::map<QString, RefJob> refJobs_;                      // background parts being read (only the newest job per path counts)
     int refLoadId_ = 0;
-    int refQuality_ = -1;                                    // mesh quality of the loaded background parts
+    int refQuality_ = -1;
+    bool uninstalling_ = false;  // nothing is saved any more (window size on close)                                    // mesh quality of the loaded background parts
     QString info_;
     QString currentFile_;
     QString previousFile_;  // the file shown before a load started: back to it when the load is cancelled or fails

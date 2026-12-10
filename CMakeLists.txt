@@ -112,3 +112,14 @@ include(InstallRequiredSystemLibraries)
 
 # License and third-party notices travel with the program (also embedded in the app, see resources/legal.qrc).
 install(FILES LICENSE THIRD-PARTY-NOTICES.txt DESTINATION . COMPONENT Lite)
+
+# List of the installed files, for Settings > General > Uninstall (it deletes exactly these, then the folder if it is empty).
+# Must stay the last install rule of the component, so it sees every file.
+install(CODE [[
+  get_filename_component(_cadscout_dir "${CMAKE_INSTALL_PREFIX}" ABSOLUTE)  # --prefix may be relative
+  file(GLOB_RECURSE _cadscout_files RELATIVE "${_cadscout_dir}" "${_cadscout_dir}/*")
+  list(REMOVE_ITEM _cadscout_files "CADscoutLite-files.txt")
+  list(APPEND _cadscout_files "CADscoutLite-files.txt")
+  string(REPLACE ";" "\n" _cadscout_text "${_cadscout_files}")
+  file(WRITE "${_cadscout_dir}/CADscoutLite-files.txt" "${_cadscout_text}\n")
+]] COMPONENT Lite)

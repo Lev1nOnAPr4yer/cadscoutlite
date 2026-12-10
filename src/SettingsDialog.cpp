@@ -30,6 +30,7 @@
 #include "ModelCache.h"
 #include "ModernStyle.h"
 #include "SupportButtons.h"
+#include "WindowsIntegration.h"
 #include "Translate.h"
 
 namespace {
@@ -395,24 +396,31 @@ void SettingsDialog::buildGeneralItems(int cat) {
     startMenu_->setChecked(QSettings().value("windows/startMenu", true).toBool());
     addItem(cat, tx("Start menu"),
             tx("Adds a \"CADscout Lite\" shortcut to your Start menu, so typing \"CADscout\" in Windows search finds it like "
-               "any installed app. Turn this and the right-click menu off "
-               "before you delete the program folder, to remove both."),
+               "any installed app."),
             startMenu_);
+
+    auto* uninstall = new QPushButton(tx("Uninstall CADscout..."));
+    connect(uninstall, &QPushButton::clicked, this, [this] {
+        QMessageBox box(QMessageBox::Warning, tx("Uninstall CADscout"),
+                        tx("This removes CADscout Lite from this PC:\n\n"
+                           "- the program folder %1\n"
+                           "- its settings, background part list and cache\n"
+                           "- the right-click entry, the Start menu shortcut and the \"Open with\" entries\n\n"
+                           "Your model files are not touched. Close other CADscout windows first. CADscout closes when it "
+                           "is done.").arg(WindowsIntegration::programFolder()),
+                        QMessageBox::NoButton, this);
+        QPushButton* yes = box.addButton(tx("Uninstall"), QMessageBox::DestructiveRole);
+        box.addButton(tx("Cancel"), QMessageBox::RejectRole);
+        box.exec();
+        if (box.clickedButton() != yes) return;
+        uninstallRequested_ = true;
+        reject();  // nothing else from this window is saved
+    });
+    addItem(cat, tx("Uninstall"),
+            tx("Removes CADscout Lite and everything it saved on this PC."), uninstall);
 }
 
 void SettingsDialog::buildControlsItems(int cat) {
-    auto* presets = new QWidget;
-    auto* row = new QHBoxLayout(presets);
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(8);
-    auto* cad = new QPushButton(tx("CAD (middle = orbit)"));
-    auto* classic = new QPushButton(tx("Classic (left = orbit)"));
-    row->addWidget(cad);
-    row->addWidget(classic);
-    connect(cad, &QPushButton::clicked, this, [this] { apply(Controls::cad()); });
-    connect(classic, &QPushButton::clicked, this, [this] { apply(Controls::classic()); });
-    addItem(cat, tx("Preset"), tx("Start from a ready-made mouse layout, then change single bindings in the table below."), presets);
-
     // The bindings are kept in these (hidden) boxes; the table shows them and the pencil edits them.
     for (int i = 0; i < kBindings; ++i) {
         button_[i] = new ModernComboBox(this);
@@ -458,13 +466,13 @@ void SettingsDialog::buildShortcutItems(int cat) {
             "keyboard keys shortcuts open fit edges home tree popup background", table);
 }
 
-// Shows the current bindings (modifier + mouse button) in the table; marks rows that differ from the CAD defaults.
+// Shows the current bindings (modifier + mouse button) in the table; marks rows that differ from the defaults.
 void SettingsDialog::refreshControlsTable() {
     if (!controlsTable_) return;
     auto* table = static_cast<BindingTable*>(controlsTable_);
     static const char* buttonNames[3] = {"Left Button", "Middle Button", "Right Button"};
     static const char* modifierNames[4] = {"", "Shift", "Ctrl", "Alt"};
-    const Controls def = Controls::cad();
+    const Controls def;
     const Binding* defs[kBindings] = {&def.orbit, &def.pan, &def.zoom, &def.roll};
     for (int i = 0; i < kBindings; ++i) {
         const int b = button_[i]->currentIndex(), m = modifier_[i]->currentIndex();
