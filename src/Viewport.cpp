@@ -84,7 +84,7 @@ Viewport::Viewport(QWidget* parent) : QOpenGLWidget(parent), orientation_(isoOri
 Viewport::~Viewport() {
     makeCurrent();
     releaseGpu();
-    releaseRefGpu();
+    refs_.clear();
     releasePlateGpu();
     pickFbo_.reset();
     doneCurrent();
@@ -120,29 +120,47 @@ void Viewport::releaseGpu() {
     edgeVertexCount_ = 0;
 }
 
-void Viewport::releaseRefGpu() {
-    refGpu_.clear();
-    if (refEdgeVao_.isCreated()) refEdgeVao_.destroy();
-    if (refEdgeVbo_.isCreated()) refEdgeVbo_.destroy();
-    refEdgeCount_ = 0;
-}
-
-void Viewport::setBackgroundModel(std::shared_ptr<Model> model) {
-    refModel_ = std::move(model);
-    if (refModel_) {
-        const QVector3D mn(refModel_->boundsMin[0], refModel_->boundsMin[1], refModel_->boundsMin[2]);
-        const QVector3D mx(refModel_->boundsMax[0], refModel_->boundsMax[1], refModel_->boundsMax[2]);
+void Viewport::setBackgroundModels(const std::vector<std::shared_ptr<Model>>& models) {
+    // Keep the parts that are already shown (and their graphics card buffers), add the new ones.
+    std::vector<std::unique_ptr<RefMesh>> next;
+    for (const auto& m : models) {
+        if (!m) continue;
+        auto it = std::find_if(refs_.begin(), refs_.end(), [&](const auto& r) { return r && r->model == m; });
+        if (it != refs_.end()) {
+            next.push_back(std::move(*it));
+        } else {
+            next.push_back(std::make_unique<RefMesh>());
+            next.back()->model = m;
+        }
+    }
+    const bool current = isValid();
+    if (current) makeCurrent();  // the dropped parts free their buffers with the context current
+    refs_ = std::move(next);
+    // The sphere around all of them (from their boxes).
+    QVector3D mn(1e30f, 1e30f, 1e30f), mx(-1e30f, -1e30f, -1e30f);
+    for (const auto& r : refs_) {
+        for (int k = 0; k < 3; ++k) {
+            mn[k] = std::min(mn[k], r->model->boundsMin[k]);
+            mx[k] = std::max(mx[k], r->model->boundsMax[k]);
+        }
+    }
+    if (!refs_.empty()) {
         refCenter_ = (mn + mx) * 0.5f;
         refRadius_ = std::max((mx - mn).length() * 0.5f, 1e-6f);
     }
     refPendingUpload_ = true;
     wheelValid_ = false;
-    if (isValid()) {
-        makeCurrent();
+    if (current) {
         uploadRef();
         doneCurrent();
     }
     update();
+}
+
+bool Viewport::refHasSurfaces() const {
+    for (const auto& r : refs_)
+        if (!r->gpu.empty()) return true;
+    return false;
 }
 
 void Viewport::setBackgroundOpacity(float opacity) {
@@ -545,8 +563,11 @@ void Viewport::uploadModel() {
 
 void Viewport::uploadRef() {
     refPendingUpload_ = false;
-    releaseRefGpu();
-    if (refModel_) uploadMesh(*refModel_, refGpu_, refEdgeVao_, refEdgeVbo_, refEdgeCount_);
+    for (auto& r : refs_) {
+        if (r->uploaded) continue;
+        uploadMesh(*r->model, r->gpu, r->edgeVao, r->edgeVbo, r->edgeCount);
+        r->uploaded = true;
+    }
 }
 
 void Viewport::uploadMesh(const Model& m, std::vector<std::unique_ptr<GpuBatch>>& batches, QOpenGLVertexArrayObject& edgeVao,
@@ -694,16 +715,18 @@ void Viewport::drawMeshes(const QMatrix4x4& mvp, const QMatrix4x4& view, bool tr
 }
 
 void Viewport::drawRefMeshes(const QMatrix4x4& mvp, const QMatrix4x4& view, float alpha) {
-    if (refGpu_.empty()) return;
+    if (!refHasSurfaces()) return;
     meshProg_.bind();
     meshProg_.setUniformValue("uMvp", mvp);
     meshProg_.setUniformValue("uNormalMat", view.normalMatrix());
     meshProg_.setUniformValue("uAlpha", alpha);
-    for (auto& g : refGpu_) {
-        meshProg_.setUniformValue("uColor", g->color);
-        g->vao.bind();
-        glDrawElements(GL_TRIANGLES, g->indexCount, GL_UNSIGNED_INT, nullptr);
-        g->vao.release();
+    for (auto& r : refs_) {
+        for (auto& g : r->gpu) {
+            meshProg_.setUniformValue("uColor", g->color);
+            g->vao.bind();
+            glDrawElements(GL_TRIANGLES, g->indexCount, GL_UNSIGNED_INT, nullptr);
+            g->vao.release();
+        }
     }
     meshProg_.setUniformValue("uAlpha", 1.f);
     meshProg_.release();
@@ -754,7 +777,9 @@ void Viewport::renderScene() {
 
     // Line-only models (a 2D DXF drawing) have no triangles but must still be drawn.
     const bool linesOnly = gpu_.empty();
-    const bool ref = refShown() && (!refGpu_.empty() || refEdgeCount_ > 0);
+    bool ref = false;
+    if (refShown())
+        for (const auto& r : refs_) ref = ref || !r->gpu.empty() || r->edgeCount > 0;
     const bool refSolid = ref && refOpacity_ >= 0.995f;  // fully opaque: drawn like a normal part
     if (linesOnly && edgeVertexCount_ == 0 && !ref) return;
 
@@ -811,19 +836,21 @@ void Viewport::renderScene() {
             }
         }
     };
-    // The background part's edges (a part without surfaces shows its lines even with edges off).
+    // The background parts' edges (a part without surfaces shows its lines even with edges off).
     auto drawRefEdges = [&](float alpha) {
-        if (refEdgeCount_ == 0 || (!showEdges_ && !refGpu_.empty())) return;
         lineProg_.bind();
         const QVector3D edgeColor = dark_ ? QVector3D(0.02f, 0.02f, 0.03f) : QVector3D(0.08f, 0.08f, 0.10f);
         const QVector3D lineColor = dark_ && !transparentExport_ ? QVector3D(0.86f, 0.89f, 0.95f) : QVector3D(0.10f, 0.12f, 0.16f);
-        lineProg_.setUniformValue("uColor", refGpu_.empty() ? lineColor : edgeColor);
         lineProg_.setUniformValue("uAlpha", alpha);
-        thickLines([&] {
-            refEdgeVao_.bind();
-            glDrawArrays(GL_LINES, 0, refEdgeCount_);
-            refEdgeVao_.release();
-        });
+        for (auto& r : refs_) {
+            if (r->edgeCount == 0 || (!showEdges_ && !r->gpu.empty())) continue;
+            lineProg_.setUniformValue("uColor", r->gpu.empty() ? lineColor : edgeColor);
+            thickLines([&] {
+                r->edgeVao.bind();
+                glDrawArrays(GL_LINES, 0, r->edgeCount);
+                r->edgeVao.release();
+            });
+        }
         lineProg_.setUniformValue("uAlpha", 1.f);
         lineProg_.release();
     };
@@ -886,7 +913,7 @@ QVector3D Viewport::unproject(const QPoint& pos, float ndcZ) const {
 
 bool Viewport::pickPoint(const QPoint& pos, QVector3D& world, int* part, bool includeTransparent) {
     // The background part is never picked as a part, but its surface counts for orbiting and zooming (part == nullptr).
-    const bool refDepth = refShown() && !refGpu_.empty();
+    const bool refDepth = refShown() && refHasSurfaces();
     if (gpu_.empty() && !(refDepth && !part)) return false;
     if (part) *part = -1;
     makeCurrent();
@@ -931,10 +958,12 @@ bool Viewport::pickPoint(const QPoint& pos, QVector3D& world, int* part, bool in
         // An opaque background part hides the parts behind it from clicks (it is drawn with "no part", 0).
         if (refDepth && refOpacity_ >= 0.995f) {
             lineProg_.setUniformValue("uColor", QVector3D(0.f, 0.f, 0.f));
-            for (auto& g : refGpu_) {
-                g->vao.bind();
-                glDrawElements(GL_TRIANGLES, g->indexCount, GL_UNSIGNED_INT, nullptr);
-                g->vao.release();
+            for (auto& r : refs_) {
+                for (auto& g : r->gpu) {
+                    g->vao.bind();
+                    glDrawElements(GL_TRIANGLES, g->indexCount, GL_UNSIGNED_INT, nullptr);
+                    g->vao.release();
+                }
             }
         }
         lineProg_.release();

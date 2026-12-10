@@ -47,8 +47,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    // Interface language (Settings > General).
-    setLanguage(languageFromSetting(QSettings().value("ui/language", 0).toInt()));
+    QSettings().remove("ui/language");  // left from versions that had several languages
 
     if (!openGlAvailable()) {
         QMessageBox::critical(nullptr, QApplication::applicationDisplayName(),

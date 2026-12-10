@@ -189,13 +189,10 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
   (Ctrl+N: choose a file, a second program window starts with `--new-window`, offset 40 px); Settings > General "Size units"
   mm / inch (`display/inches`, inches only where the file's unit is mm). Test registry values live under
   `HKCU:\Software\CADscout\CADscout Lite` (QSettings turns "a/b" into a sub-key); delete test values afterwards.
-- Languages (Lite): English, Portuguese (Portugal), German, Spanish, Slovak. `src/Translate.*`: all visible texts are written in
-  English in the code and wrapped in `tx("...")` (Qt) or `tr8`/`tr8f` (loader, std::string); the table `kTable` in `Translate.cpp`
-  holds the translations (empty = English). Plurals: `plural(n, "%1 object", "%1 objects")`; Slovak 2-4 uses the key
-  "<many>|few". Setting Settings > General > Language (`ui/language`, 0 = like Windows), applied at the next start in `main.cpp`
-  The model cache key includes the language (part names/info are stored translated). When adding a text,
-  add it to the table; `python check_tr.py src` (scratch tool, keep the idea) checked that every key exists and placeholders match.
-  Not translated: the Explorer right-click entry, the third-party licence texts, values copied from files.
+- Language: English only (user request, 0.5.0). The texts stay wrapped in `tx("...")` / `tr8` / `tr8f` / `plural(n, "%1 object",
+  "%1 objects")` (`src/Translate.*`), which now only fill in placeholders; the translation table, the Language setting and the
+  language in the model cache key were removed (`main.cpp` deletes the old `ui/language` value). Keep using the wrappers for
+  new texts. The old table (Portuguese, German, Spanish, Slovak) is in git history (before 0.5.0).
 - Loading progress (Lite): a card at the bottom of the view (after 0.5 s) shows the stage (`LoadProgress` in `StepLoader.h`:
   reading, translating, repairing, meshing, preparing) and a percentage for STEP (OpenCASCADE reports through `LoadIndicator`;
   the parallel repair counts parts); Cancel or Esc sets `cancel`, the loader throws `LoadCancelled` at the next check and the
@@ -252,14 +249,35 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
      Controls, saved as `controls/roll_button` / `roll_modifier`). `Drag::Roll` in `Viewport::mouseMoveEvent` turns the camera
      about its line of sight through `target_` by the angle the cursor moved around the centre of the view (like a dial),
      ignoring moves within 8 px of the centre. The user uses the "Classic" preset (left = orbit), so Ctrl+left is free.
-  3. Background part: Settings > Background Part (file, opacity 5-100 %, show; QSettings `background/path`,
-     `background/opacity` (percent, default 40), `background/visible`), key B shows/hides it (`toggleBackground`), and the file
-     name menu has "Use as Background Part" (not for models inside a zip). `MainWindow::loadBackground` reads it on its own
-     thread (model cache used) after the window is up; `refLoadId_` drops results of older loads. The open file and the
-     background part are never read at the same time (`lockReading`, a mutex in `MainWindow.cpp`, because the CAD readers
-     keep global settings), and `ModelCache::store` has its own mutex. `Viewport` keeps it as `refModel_` with its own GPU
-     buffers (`refGpu_`, `refEdgeVao_`): at 100 % it is drawn like a solid part (and blocks clicks to parts behind it);
-     below 100 % after the solid parts and edges, blended, without depth writes, edges at 1.5x the opacity. It is never
-     selectable, but its surface counts for the orbit pivot and wheel zoom (`pickPoint` without part). Clip planes and the
-     zoom limits use the sphere around both models (`sceneSphere`); Fit only fits the open model (the background part when
-     nothing is open). Drawn in its file's own coordinates (no offset). Included in snapshots.
+  3. Background parts (a list since 0.5.0): Settings > Background Part has the list (a row per part: path, folder button =
+     choose another file, minus = remove; "Add Part..." adds one or more), a shared opacity 5-100 % and a shared "show" switch
+     (QSettings `background/paths` (string list; the old single `background/path` is moved into it by `backgroundPartPaths()`
+     in `BackgroundParts.h`), `background/opacity` (percent, default 40), `background/visible`). Key B shows/hides all
+     (`toggleBackground`); the file name menu has "Add as Background Part" (not for models inside a zip). `MainWindow::
+     loadBackgrounds` compares the list with `refModels_` (loaded, by path) and `refJobs_` (being read; a newer job id per path
+     wins) and starts one thread per new part (`startBackgroundLoad`); a mesh quality change reads all again (`refQuality_`).
+     Background parts are ALWAYS cached (user request: load as fast as possible): `ModelCache::loadBackground` /
+     `storeBackground` use their own folder `...\cache\background` with no minimum load time, no size limit, also when the cache
+     is switched off; `keepBackgrounds` deletes entries of parts no longer listed (or outdated files / other app versions, so
+     after an update each part is read from its file once). Clear in Settings > Cache clears them too. Cached models (open
+     file and background parts) are read without the read lock, so they load in parallel; only real file reads go one after
+     the other (`lockReading`, a mutex in `MainWindow.cpp`, because the CAD readers keep global settings); cache saves share
+     one mutex (`g_saving`). `Viewport::setBackgroundModels` keeps one `RefMesh` (own GPU buffers) per model and reuses the
+     ones already uploaded. At 100 % they are drawn like solid parts (and block clicks to parts behind them); below 100 %
+     after the solid parts and edges, blended, without depth writes, edges at 1.5x the opacity. Never selectable, but their
+     surfaces count for the orbit pivot and wheel zoom (`pickPoint` without part). Clip planes and the zoom limits use the
+     sphere around the open model and all background parts (`sceneSphere`); Fit only fits the open model (the background
+     parts when nothing is open). Drawn in their files' own coordinates (no offset). Included in snapshots. Background files
+     are not watched: a changed file is read again at the next start (or when re-added).
+- Windows integration (0.5.0, `src/WindowsIntegration.*`, called 1.5 s after start and when Settings are saved): the app is
+  portable (a zip, no installer), so at every start it writes, for the current user only and pointing at the running exe:
+  1. "View with CADscout" in Explorer's right-click menu for every type in `Formats.h` (`HKCU\Software\Classes\
+     SystemFileAssociations\.<ext>\shell\CADscout`, single file only; Settings > General "Right-click menu",
+     `windows/explorerMenu`, default on, off removes the keys). On Windows 11 it is under "Show more options": the compact menu
+     needs a packaged app (the removed MSIX had an `IExplorerCommand` DLL for that).
+  2. A Start menu shortcut `CADscout Lite.lnk` (`FOLDERID_Programs`), which Windows search lists as an app (Settings > General
+     "Start menu", `windows/startMenu`, default on, off deletes it). Rewritten only when it points elsewhere.
+  3. Always: `HKCU\Software\Classes\Applications\CADscoutLite.exe` (FriendlyAppName "CADscout Lite", icon, open command,
+     SupportedTypes), so "Open with" shows the proper name and a type set to "always open with" keeps working after the folder
+     moved. Never removed (removing it would break the user's file type choices).
+  Values are only written when different; `SHChangeNotify(SHCNE_ASSOCCHANGED)` after a change. Not tested on a real PC yet.

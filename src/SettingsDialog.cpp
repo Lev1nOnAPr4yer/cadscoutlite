@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <functional>
 
+#include "BackgroundParts.h"
 #include "Formats.h"
 #include "Icons.h"
 #include "ModelCache.h"
@@ -383,12 +384,20 @@ void SettingsDialog::buildGeneralItems(int cat) {
             "millimetres (STEP, IGES, BREP, STL, 3MF); other files show their numbers as they are."),
             units_);
 
-    // Each language is written in its own language, so it can be found whatever language is shown now.
-    language_ = new ModernComboBox;
-    language_->addItems({tx("Automatic (Windows language)"), "English", "Português", "Deutsch", "Español", "Slovenčina"});
-    language_->setCurrentIndex(std::clamp(QSettings().value("ui/language", 0).toInt(), 0, 5));
-    language_->setFixedWidth(260);
-    addItem(cat, tx("Language"), tx("The language of CADscout. It changes the next time CADscout starts."), language_);
+    explorerMenu_ = new FlatCheckBox(tx("Show \"View with CADscout\" when you right-click a model file in Explorer"));
+    explorerMenu_->setChecked(QSettings().value("windows/explorerMenu", true).toBool());
+    addItem(cat, tx("Right-click menu"),
+            tx("On Windows 11 the entry is under \"Show more options\" (or Shift + right-click). It always starts the copy of "
+               "CADscout that ran last, so after moving the program folder, start it once from its new place."),
+            explorerMenu_);
+
+    startMenu_ = new FlatCheckBox(tx("Show CADscout Lite in the Start menu and in Windows search"));
+    startMenu_->setChecked(QSettings().value("windows/startMenu", true).toBool());
+    addItem(cat, tx("Start menu"),
+            tx("Adds a \"CADscout Lite\" shortcut to your Start menu, so typing \"CADscout\" in Windows search finds it like "
+               "any installed app. Turn this and the right-click menu off "
+               "before you delete the program folder, to remove both."),
+            startMenu_);
 }
 
 void SettingsDialog::buildControlsItems(int cat) {
@@ -441,7 +450,7 @@ void SettingsDialog::buildShortcutItems(int cat) {
     table->addRow(tx("Open in new window"), {"Ctrl", "N"}, tx("Anywhere"), tx("Built-in"), false);
     table->addRow(tx("Cancel loading"), {"Esc"}, tx("While a file loads"), tx("Built-in"), false);
     table->addRow(tx("Hide a part, make it transparent"), {tx("Right Button")}, tx("Click on a part"), tx("Built-in"), false);
-    table->addRow(tx("Show / hide background part"), {"B"}, tx("Background part set"), tx("Built-in"), false);
+    table->addRow(tx("Show / hide background parts"), {"B"}, tx("Background part set"), tx("Built-in"), false);
     table->addRow(tx("Show / hide project information"), {"I"}, tx("3MF project loaded"), tx("Built-in"), false);
     table->addRow(tx("About CADscout"), {"F1"}, tx("Anywhere"), tx("Built-in"), false);
     table->addRow(tx("Close the info popup"), {"Esc"}, tx("Anywhere"), tx("Built-in"), false);
@@ -628,45 +637,48 @@ void SettingsDialog::buildPlateItems(int cat, const PlateSettings& plate) {
 }
 
 void SettingsDialog::buildBackgroundItems(int cat) {
-    // The file: a read-only name box, Browse and Remove.
-    auto* fileRow = new QWidget;
-    auto* row = new QHBoxLayout(fileRow);
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(8);
-    refPath_ = new QLineEdit;
-    refPath_->setReadOnly(true);
-    refPath_->setContextMenuPolicy(Qt::NoContextMenu);
-    refPath_->setPlaceholderText(tx("No background part"));
-    refPath_->setFixedWidth(380);
-    const QString path = QSettings().value("background/path").toString();
-    refPath_->setText(QDir::toNativeSeparators(path));
-    refPath_->setToolTip(QDir::toNativeSeparators(path));
-    auto* browse = new QPushButton(tx("Browse..."));
-    auto* remove = new QPushButton(tx("Remove"));
-    row->addWidget(refPath_);
-    row->addWidget(browse);
-    row->addWidget(remove);
-    connect(browse, &QPushButton::clicked, this, [this] {
-        const QString current = QDir::fromNativeSeparators(refPath_->text());
-        const QString dir = current.isEmpty() ? QSettings().value("lastDir").toString() : QFileInfo(current).absolutePath();
-        const QString chosen = QFileDialog::getOpenFileName(
-            this, tx("Choose Background Part"), dir,
+    // The list: one row per part, then "Add Part...".
+    auto* list = new QWidget;
+    auto* v = new QVBoxLayout(list);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(8);
+    refRows_ = new QVBoxLayout;
+    refRows_->setContentsMargins(0, 0, 0, 0);
+    refRows_->setSpacing(6);
+    v->addLayout(refRows_);
+    auto* add = new QPushButton(tx("Add Part..."));
+    const QColor fg = palette().color(QPalette::WindowText);
+    add->setIcon(tablerIcon("plus", fg, fg, 16, devicePixelRatioF()));
+    add->setToolTip(tx("Add one or more background parts"));
+    v->addWidget(add, 0, Qt::AlignLeft);
+    connect(add, &QPushButton::clicked, this, [this] {
+        const QString dir = refPaths_.isEmpty() ? QSettings().value("lastDir").toString()
+                                                : QFileInfo(refPaths_.last()).absolutePath();
+        const QStringList chosen = QFileDialog::getOpenFileNames(
+            this, tx("Add Background Parts"), dir,
             tx("3D Models") + " (" + modelFilterPatterns() + ");;" + tx("All Files") + " (*.*)");
-        if (chosen.isEmpty()) return;
-        refPath_->setText(QDir::toNativeSeparators(chosen));
-        refPath_->setToolTip(refPath_->text());
-        refVisible_->setChecked(true);  // a new choice should be seen
+        bool added = false;
+        for (const QString& f : chosen) {
+            const bool known = std::any_of(refPaths_.begin(), refPaths_.end(), [&](const QString& p) {
+                return QFileInfo(p).absoluteFilePath().compare(QFileInfo(f).absoluteFilePath(), Qt::CaseInsensitive) == 0;
+            });
+            if (known) continue;
+            refPaths_ << QFileInfo(f).absoluteFilePath();
+            added = true;
+        }
+        if (!added) return;
+        refVisible_->setChecked(true);  // a new part should be seen
+        rebuildBackgroundRows();
     });
-    connect(remove, &QPushButton::clicked, this, [this] {
-        refPath_->clear();
-        refPath_->setToolTip(QString());
-    });
-    addItem(cat, tx("File"),
-            tx("A model that is always shown together with the file you open, for example the part that the open part "
-               "mounts to. It stays when you open other files, so you can see how different versions of a part fit to it. "
-               "It is drawn where its own file puts it and cannot be clicked. You can also choose \"Use as Background "
-               "Part\" in the menu of the file name at the top."),
-            fileRow);
+    refPaths_ = backgroundPartPaths();
+    addItem(cat, tx("Parts"),
+            tx("Models that are always shown together with the file you open, for example the parts that the open part "
+               "mounts to. They stay when you open other files, so you can see how different versions of a part fit. They "
+               "are drawn where their own files put them and cannot be clicked. The folder button picks a different file "
+               "for a row, the minus button removes it. You can also choose \"Add as Background Part\" in the menu of the "
+               "file name at the top. Background parts are always kept in the cache, so they appear quickly at every start."),
+            list);
+    rebuildBackgroundRows();
 
     auto* opacityRow = new QWidget;
     auto* orow = new QHBoxLayout(opacityRow);
@@ -693,13 +705,67 @@ void SettingsDialog::buildBackgroundItems(int cat) {
     orow->addWidget(refOpacity_);
     orow->addWidget(value);
     addItem(cat, tx("Opacity"),
-            tx("How solid the background part looks. Below 100 % it is see-through, so the open model stays visible "
-               "inside and behind it."),
+            tx("How solid the background parts look (all of them). Below 100 % they are see-through, so the open model "
+               "stays visible inside and behind them."),
             opacityRow);
 
-    refVisible_ = new FlatCheckBox(tx("Show the background part"));
+    refVisible_ = new FlatCheckBox(tx("Show the background parts"));
     refVisible_->setChecked(QSettings().value("background/visible", true).toBool());
-    addItem(cat, tx("Show"), tx("The B key shows and hides the background part at any time."), refVisible_);
+    addItem(cat, tx("Show"), tx("The B key shows and hides all background parts at any time."), refVisible_);
+}
+
+void SettingsDialog::rebuildBackgroundRows() {
+    while (QLayoutItem* item = refRows_->takeAt(0)) {
+        if (QWidget* w = item->widget()) w->deleteLater();
+        delete item;
+    }
+    if (refPaths_.isEmpty()) {
+        auto* none = new QLabel(tx("No background parts yet."));
+        none->setStyleSheet("QLabel{color:palette(placeholder-text);}");
+        refRows_->addWidget(none);
+        return;
+    }
+    const QColor fg = palette().color(QPalette::WindowText);
+    for (int i = 0; i < refPaths_.size(); ++i) {
+        auto* rowWidget = new QWidget;
+        auto* row = new QHBoxLayout(rowWidget);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(6);
+        auto* path = new QLineEdit(QDir::toNativeSeparators(refPaths_[i]));
+        path->setReadOnly(true);
+        path->setContextMenuPolicy(Qt::NoContextMenu);
+        path->setFixedWidth(400);
+        path->setCursorPosition(0);
+        path->setToolTip(path->text());
+        if (!QFileInfo::exists(refPaths_[i])) path->setStyleSheet("QLineEdit{color:#d9534f;}");  // file is missing
+        auto iconButton = [&](const char* icon, const QString& tip) {
+            auto* b = new QPushButton;
+            b->setIcon(tablerIcon(icon, fg, fg, 16, devicePixelRatioF()));
+            b->setToolTip(tip);
+            b->setFixedWidth(40);
+            b->setCursor(Qt::PointingHandCursor);
+            return b;
+        };
+        auto* choose = iconButton("folder-open", tx("Choose a different file for this row"));
+        auto* remove = iconButton("minus", tx("Remove from the background parts"));
+        row->addWidget(path);
+        row->addWidget(choose);
+        row->addWidget(remove);
+        refRows_->addWidget(rowWidget);
+        connect(choose, &QPushButton::clicked, this, [this, i] {
+            const QString chosen = QFileDialog::getOpenFileName(
+                this, tx("Choose Background Part"), QFileInfo(refPaths_.value(i)).absolutePath(),
+                tx("3D Models") + " (" + modelFilterPatterns() + ");;" + tx("All Files") + " (*.*)");
+            if (chosen.isEmpty() || i >= refPaths_.size()) return;
+            refPaths_[i] = QFileInfo(chosen).absoluteFilePath();
+            rebuildBackgroundRows();
+        });
+        connect(remove, &QPushButton::clicked, this, [this, i] {
+            if (i >= refPaths_.size()) return;
+            refPaths_.removeAt(i);
+            rebuildBackgroundRows();
+        });
+    }
 }
 
 void SettingsDialog::refresh() {
@@ -732,15 +798,17 @@ bool SettingsDialog::autoReload() const { return reload_ ? reload_->isChecked() 
 
 bool SettingsDialog::keepCameraWhenBrowsing() const { return keepCamera_ ? keepCamera_->isChecked() : true; }
 
-QString SettingsDialog::backgroundPath() const { return refPath_ ? QDir::fromNativeSeparators(refPath_->text()) : QString(); }
+QStringList SettingsDialog::backgroundPaths() const { return refPaths_; }
 
 int SettingsDialog::backgroundOpacity() const { return refOpacity_ ? refOpacity_->value() : 40; }
 
 bool SettingsDialog::backgroundVisible() const { return refVisible_ ? refVisible_->isChecked() : true; }
 
-bool SettingsDialog::useInches() const { return units_ ? units_->currentIndex() == 1 : false; }
+bool SettingsDialog::explorerMenu() const { return explorerMenu_ ? explorerMenu_->isChecked() : true; }
 
-int SettingsDialog::languageSetting() const { return language_ ? language_->currentIndex() : 0; }
+bool SettingsDialog::startMenu() const { return startMenu_ ? startMenu_->isChecked() : true; }
+
+bool SettingsDialog::useInches() const { return units_ ? units_->currentIndex() == 1 : false; }
 
 int SettingsDialog::meshQuality() const { return quality_->currentIndex(); }
 

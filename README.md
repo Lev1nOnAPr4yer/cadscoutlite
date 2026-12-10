@@ -14,9 +14,13 @@ anywhere and run `CADscoutLite.exe` (no installer; the zip holds every DLL it ne
 
 - **Look around:** orbit, pan and zoom with CAD-style mouse controls (changeable in Settings), rotate the view around
   the screen centre with Ctrl + left drag, fit, isometric view, perspective on/off, light and dark theme.
-- **Compare versions:** the Left/Right arrow keys keep the camera angle when they open the next file, and a
-  **background part** (Settings > Background Part, or "Use as Background Part" in the file name menu) stays in the view
-  whatever file is open, at the opacity you choose; the B key shows or hides it.
+- **Compare versions:** the Left/Right arrow keys keep the camera angle when they open the next file, and
+  **background parts** (a list in Settings > Background Part, or "Add as Background Part" in the file name menu) stay in
+  the view whatever file is open, at the opacity you choose; the B key shows or hides them. They are always kept in the
+  cache, so they appear quickly at every start.
+- **Feels installed:** "View with CADscout" in Explorer's right-click menu (on Windows 11 under "Show more options"), a
+  Start menu entry that Windows search finds, and the proper name in "Open with" (each can be switched off in
+  Settings > General).
 - **Fast:** STEP files are repaired on all processor cores, and models that took a while to load are kept in a cache,
   so opening them again is almost instant.
 - **Parts:** click a part to see its name and size; right-click to hide it, show only it or make it transparent.
@@ -28,7 +32,6 @@ anywhere and run `CADscoutLite.exe` (no installer; the zip holds every DLL it ne
   (Ctrl+N); drag and drop.
 - **3D printing projects:** for 3MF files a side panel (key I) shows the printer, print profile, filaments, plates,
   objects and the slicing result.
-- **Languages:** English, Portuguese, German, Spanish and Slovak.
 
 ## What it opens
 

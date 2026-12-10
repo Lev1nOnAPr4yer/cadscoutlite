@@ -43,15 +43,24 @@ QString folder() {
     return dir;
 }
 
+// Background parts have their own folder: no size limit, never deleted to make room.
+QString backgroundFolder() {
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/background";
+    QDir().mkpath(dir);
+    return dir;
+}
+
+// One save at a time: the open file and the background parts are loaded on different threads.
+std::mutex g_saving;
+
 // File name of the entry for this file: <app version>_<hash of path, size, modification time and quality>.cache
 QString entryName(const QString& path, int quality) {
     const QFileInfo info(path);
-    const QString key = QString("%1|%2|%3|%4|%5")
+    const QString key = QString("%1|%2|%3|%4")
                             .arg(QDir::toNativeSeparators(info.absoluteFilePath()).toLower())
                             .arg(info.size())
                             .arg(info.lastModified().toMSecsSinceEpoch())
-                            .arg(quality)
-                            .arg(int(currentLanguage()));  // part names and info are stored translated
+                            .arg(quality);
     const QString hash = QString::fromLatin1(QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha1).toHex());
     return QString("%1_%2.cache").arg(CADSCOUT_VERSION, hash);
 }
@@ -255,9 +264,11 @@ void setEnabled(bool on) { QSettings().setValue("cache/enabled", on); }
 void setLimitMegabytes(int mb) { QSettings().setValue("cache/limitMb", mb); }
 void setMinLoadSeconds(double seconds) { QSettings().setValue("cache/minSeconds", seconds); }
 
-std::shared_ptr<Model> load(const QString& path, int quality) {
+namespace {
+
+std::shared_ptr<Model> loadFrom(const QString& dir, const QString& path, int quality) {
     const auto start = std::chrono::steady_clock::now();
-    const QString file = folder() + "/" + entryName(path, quality);
+    const QString file = dir + "/" + entryName(path, quality);
     QFile f(file);
     if (!f.exists() || !f.open(QIODevice::ReadOnly)) return nullptr;
     char magic[4] = {};
@@ -279,18 +290,13 @@ std::shared_ptr<Model> load(const QString& path, int quality) {
     return model;
 }
 
-void store(const QString& path, int quality, const Model& model, int limitMb, double minSeconds) {
-    if (model.loadSeconds < minSeconds) return;
-    // The open file and the background part are loaded on different threads: one save at a time (same temp file names).
-    static std::mutex saving;
-    const std::lock_guard<std::mutex> lock(saving);
-    const QString dir = folder();
-    const QString file = dir + "/" + entryName(path, quality);
+// Writes the entry (through a temporary file, so a half-written entry is never read). Call with g_saving locked.
+bool writeEntry(const QString& file, const Model& model) {
     // Own name per program window (process), so two windows saving at once never write into the same file.
     const QString temp = file + "." + QString::number(QCoreApplication::applicationPid()) + ".tmp";
     {
         QFile f(temp);
-        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
         f.write(kMagic, 4);
         Writer w(f);
         writeModel(w, model);
@@ -298,14 +304,52 @@ void store(const QString& path, int quality, const Model& model, int limitMb, do
         f.close();
         if (!ok) {
             QFile::remove(temp);
-            return;
+            return false;
         }
     }
     QFile::remove(file);
     if (!QFile::rename(temp, file)) {
         QFile::remove(temp);
-        return;
+        return false;
     }
+    return true;
+}
+
+}  // namespace
+
+std::shared_ptr<Model> load(const QString& path, int quality) { return loadFrom(folder(), path, quality); }
+
+std::shared_ptr<Model> loadBackground(const QString& path, int quality, bool& needsStore) {
+    needsStore = false;
+    if (auto model = loadFrom(backgroundFolder(), path, quality)) return model;
+    // Opened before as a normal file: use that entry now and keep a copy among the background parts.
+    auto model = loadFrom(folder(), path, quality);
+    needsStore = model != nullptr;
+    return model;
+}
+
+void storeBackground(const QString& path, int quality, const Model& model) {
+    const std::lock_guard<std::mutex> lock(g_saving);
+    writeEntry(backgroundFolder() + "/" + entryName(path, quality), model);
+}
+
+void keepBackgrounds(const QStringList& paths, int quality) {
+    QStringList keep;
+    for (const QString& p : paths) keep << entryName(p, quality);
+    const std::lock_guard<std::mutex> lock(g_saving);
+    const QDateTime staleBefore = QDateTime::currentDateTime().addSecs(-15 * 60);
+    for (const QFileInfo& e : QDir(backgroundFolder()).entryInfoList({"*.cache", "*.tmp"}, QDir::Files)) {
+        if (e.suffix() == "tmp" ? e.lastModified() < staleBefore : !keep.contains(e.fileName()))
+            QFile::remove(e.absoluteFilePath());
+    }
+}
+
+void store(const QString& path, int quality, const Model& model, int limitMb, double minSeconds) {
+    if (model.loadSeconds < minSeconds) return;
+    const std::lock_guard<std::mutex> lock(g_saving);
+    const QString dir = folder();
+    const QString file = dir + "/" + entryName(path, quality);
+    if (!writeEntry(file, model)) return;
 
     // Keep the cache small: entries of other app versions go first, then the least recently used until it fits.
     const QString prefix = QString("%1_").arg(CADSCOUT_VERSION);
@@ -332,16 +376,18 @@ void store(const QString& path, int quality, const Model& model, int limitMb, do
 
 qint64 sizeBytes() {
     qint64 total = 0;
-    for (const QFileInfo& e : QDir(folder()).entryInfoList(QDir::Files)) total += e.size();
+    for (const QString& dir : {folder(), backgroundFolder()})
+        for (const QFileInfo& e : QDir(dir).entryInfoList(QDir::Files)) total += e.size();
     return total;
 }
 
 void clear() {
-    for (const QFileInfo& e : QDir(folder()).entryInfoList(QDir::Files)) QFile::remove(e.absoluteFilePath());
+    for (const QString& dir : {folder(), backgroundFolder()})
+        for (const QFileInfo& e : QDir(dir).entryInfoList(QDir::Files)) QFile::remove(e.absoluteFilePath());
 }
 
 bool openFolder() {
-    QString path = QDir::toNativeSeparators(folder());
+    QString path = QDir::toNativeSeparators(QFileInfo(folder()).absolutePath());  // "cache": models and background
     // Opening the folder from inside the app gives its real place on disk (in the Store package: under
     // %LOCALAPPDATA%\Packages\...\LocalCache), which is the one Explorer can show.
     const HANDLE h = CreateFileW(reinterpret_cast<const wchar_t*>(path.utf16()), 0,

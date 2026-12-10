@@ -40,6 +40,8 @@ set(CADSCOUT_SOURCES
   src/InfoSection.h
   src/Translate.cpp
   src/Translate.h
+  src/WindowsIntegration.cpp
+  src/WindowsIntegration.h
   src/StepLoader.h
   src/ExtraFormats.cpp
   src/ExtraFormats.h
@@ -67,6 +69,7 @@ target_link_libraries(CADscoutLite PRIVATE
   TKXSBase TKXCAF TKLCAF TKCAF TKCDF TKDE TKDESTEP TKShHealing
   TKDEIGES TKDESTL TKDEOBJ TKDEVRML TKDEGLTF TKRWMesh
   ZLIB::ZLIB
+  advapi32 shell32 ole32 uuid
 )
 if(MSVC)
   target_compile_options(CADscoutLite PRIVATE /utf-8 /MP)

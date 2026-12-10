@@ -42,6 +42,7 @@
 #include <stdexcept>
 
 #include "AboutDialog.h"
+#include "BackgroundParts.h"
 #include "ClipboardImage.h"
 #include "ExtraFormats.h"
 #include "SettingsDialog.h"
@@ -53,6 +54,7 @@
 #include "ModernStyle.h"
 #include "ViewCube.h"
 #include "Viewport.h"
+#include "WindowsIntegration.h"
 
 namespace {
 
@@ -117,7 +119,7 @@ protected:
 
 const QString kCancelled = QStringLiteral("\x01" "cancelled");  // error text of a load stopped with Cancel
 
-// The open file and the background part are read one after the other, never at the same time: the CAD readers keep some
+// Model files (the open one, background parts) are read one after the other, never at the same time: the CAD readers keep some
 // settings in shared (global) places. Waiting stops when the load is cancelled.
 std::mutex g_readMutex;
 std::unique_lock<std::mutex> lockReading(const LoadProgress& progress) {
@@ -546,17 +548,23 @@ MainWindow::MainWindow() {
     buildWindowControls(row, btnStyle);
     layoutOverlays();
 
-    // Background part: its look now, the file once the window is up (a file given on the command line starts first).
+    // Background parts: their look now, the files once the window is up (a file given on the command line starts first).
     viewport_->setBackgroundOpacity(float(std::clamp(QSettings().value("background/opacity", 40).toInt(), 5, 100)) / 100.f);
     viewport_->setBackgroundVisible(QSettings().value("background/visible", true).toBool());
-    QTimer::singleShot(0, this, [this] { loadBackground(); });
+    QTimer::singleShot(0, this, [this] { loadBackgrounds(); });
+
+    // Right-click entry, Start menu shortcut and "Open with" name, pointing at this exe (a moved folder is picked up here).
+    QTimer::singleShot(1500, this, [] {
+        WindowsIntegration::apply(QSettings().value("windows/explorerMenu", true).toBool(),
+                                  QSettings().value("windows/startMenu", true).toBool());
+    });
 }
 
 MainWindow::~MainWindow() {
     // Pending onLoaded() events are discarded when this QObject is destroyed. A load still running is cancelled first, so
     // closing the window does not leave the program running in the background until the file is read.
     if (progress_) progress_->cancel = true;
-    if (refProgress_) refProgress_->cancel = true;
+    for (auto& [path, job] : refJobs_) job.progress->cancel = true;
     if (loader_) loader_->wait();
     for (const QPointer<QThread>& t : refLoaders_)
         if (t) t->wait();
@@ -816,8 +824,6 @@ void MainWindow::openSettings() {
     SettingsDialog dlg(viewport_->controls(), QSettings().value("mesh/quality", 1).toInt(), viewport_->plateSettings(),
                        this);
     if (dlg.exec() == QDialog::Accepted) {
-        const int oldQuality = QSettings().value("mesh/quality", 1).toInt();
-        const QString oldBackground = QSettings().value("background/path").toString();
         const Controls c = dlg.controls();
         c.save();
         viewport_->setControls(c);
@@ -831,21 +837,17 @@ void MainWindow::openSettings() {
         QSettings().setValue("browse/autoReload", autoReload_);
         keepCameraBrowse_ = dlg.keepCameraWhenBrowsing();
         QSettings().setValue("browse/keepCamera", keepCameraBrowse_);
-        QSettings().setValue("background/path", dlg.backgroundPath());
+        QSettings().setValue("background/paths", dlg.backgroundPaths());
         QSettings().setValue("background/opacity", dlg.backgroundOpacity());
         QSettings().setValue("background/visible", dlg.backgroundVisible());
         viewport_->setBackgroundOpacity(float(dlg.backgroundOpacity()) / 100.f);
         viewport_->setBackgroundVisible(dlg.backgroundVisible());
-        if (dlg.backgroundPath() != oldBackground || (viewport_->hasBackground() && dlg.meshQuality() != oldQuality))
-            loadBackground();
+        loadBackgrounds();  // added / removed parts, or all of them after a change of the mesh quality
+        QSettings().setValue("windows/explorerMenu", dlg.explorerMenu());
+        QSettings().setValue("windows/startMenu", dlg.startMenu());
+        WindowsIntegration::apply(dlg.explorerMenu(), dlg.startMenu());
         inches_ = dlg.useInches();
         QSettings().setValue("display/inches", inches_);
-        const int language = dlg.languageSetting();
-        if (language != QSettings().value("ui/language", 0).toInt()) {
-            QSettings().setValue("ui/language", language);
-            if (languageFromSetting(language) != currentLanguage())
-                QMessageBox::information(this, "CADscout", tx("The new language is used the next time CADscout starts."));
-        }
         if (model_ && !loading_) {  // the unit of the size in the status bar may have changed
             updateOverallInfo();
             viewport_->selectPart(viewport_->selectedPart());  // a selected part shows its own name and size again
@@ -979,7 +981,7 @@ void MainWindow::showBarMenu(const QPoint& globalPos) {
     menu.addSeparator();
     add("camera", tx("Snapshot"), viewport_->hasModel(), [this] { copyImage(); });
     // A model inside a zip is only an unpacked temporary copy, so it cannot be the background part.
-    add("layers-intersect", tx("Use as Background Part"), hasFile && zipEntry_.isEmpty() && viewport_->hasModel(),
+    add("layers-intersect", tx("Add as Background Part"), hasFile && zipEntry_.isEmpty() && viewport_->hasModel(),
         [this] { useAsBackground(); });
     menu.addSeparator();
     add("app-window", tx("Open in New Window"), true, [this] { newWindow(); });
@@ -1112,39 +1114,50 @@ void MainWindow::browseFolder(int step) {
     openFile(current.dir().filePath(names[target]));
 }
 
-void MainWindow::loadBackground() {
-    const QString path = QSettings().value("background/path").toString();
-    if (refProgress_) refProgress_->cancel = true;  // an older load still running: its result is not wanted
-    refProgress_.reset();
-    const int id = ++refLoadId_;
-    if (path.isEmpty()) {
-        viewport_->setBackgroundModel(nullptr);
-        return;
+void MainWindow::loadBackgrounds() {
+    const QStringList paths = backgroundPartPaths();
+    const int quality = std::clamp(QSettings().value("mesh/quality", 1).toInt(), 0, 2);
+    const bool all = quality != refQuality_;  // meshed with another quality: read every part again
+    refQuality_ = quality;
+    for (auto it = refModels_.begin(); it != refModels_.end();)
+        it = all || !paths.contains(it->first) ? refModels_.erase(it) : std::next(it);
+    for (auto it = refJobs_.begin(); it != refJobs_.end();) {
+        if (all || !paths.contains(it->first)) {
+            it->second.progress->cancel = true;  // its result is not wanted any more
+            it = refJobs_.erase(it);
+        } else {
+            ++it;
+        }
     }
-    if (!QFileInfo::exists(path)) {
-        viewport_->setBackgroundModel(nullptr);
-        setStatus(tx("The background part was not found: %1").arg(QDir::toNativeSeparators(path)));
-        return;
+    QStringList missing;
+    for (const QString& path : paths) {
+        if (refModels_.count(path) || refJobs_.count(path)) continue;
+        if (QFileInfo::exists(path)) startBackgroundLoad(path, quality);
+        else missing << QDir::toNativeSeparators(path);
     }
-    const auto quality = MeshQuality(std::clamp(QSettings().value("mesh/quality", 1).toInt(), 0, 2));
-    const bool useCache = ModelCache::enabled();
-    const int cacheLimit = ModelCache::limitMegabytes();
-    const double cacheMinSeconds = ModelCache::minLoadSeconds();
+    showBackgrounds();
+    if (!missing.isEmpty()) setStatus(tx("Background part not found: %1").arg(missing.join(", ")));
+    if (refJobs_.empty()) ModelCache::keepBackgrounds(paths, quality);  // forget stored parts that left the list
+}
+
+void MainWindow::startBackgroundLoad(const QString& path, int quality) {
     auto progress = std::make_shared<LoadProgress>();
-    refProgress_ = progress;
-    QThread* t = QThread::create([this, path, quality, useCache, cacheLimit, cacheMinSeconds, progress, id] {
+    const int id = ++refLoadId_;
+    refJobs_[path] = {progress, id};
+    QThread* t = QThread::create([this, path, quality, progress, id] {
         std::shared_ptr<Model> model;
         QString error;
-        bool fresh = false;
+        bool store = false;
         try {
-            const auto lock = lockReading(*progress);
-            if (useCache) model = ModelCache::load(path, int(quality));
+            // The stored copy first: it is only CADscout's own file, so it does not wait for other files being read.
+            model = ModelCache::loadBackground(path, quality, store);
             if (!model) {
-                model = loadModelFile(path.toUtf8().toStdString(), quality, progress.get());
-                fresh = true;
+                const auto lock = lockReading(*progress);
+                model = loadModelFile(path.toUtf8().toStdString(), MeshQuality(quality), progress.get());
+                store = true;
             }
         } catch (const LoadCancelled&) {
-            return;  // replaced by a newer choice, or the window closes
+            return;  // removed from the list, or the window closes
         } catch (const std::exception& e) {
             error = QString::fromUtf8(e.what());
         } catch (...) {
@@ -1152,9 +1165,9 @@ void MainWindow::loadBackground() {
         }
         QMetaObject::invokeMethod(
             this, [this, model, path, error, id] { onBackgroundLoaded(model, path, error, id); }, Qt::QueuedConnection);
-        if (useCache && fresh && model) {
+        if (store && model) {  // background parts are always stored, so the next start is quick
             try {
-                ModelCache::store(path, int(quality), *model, cacheLimit, cacheMinSeconds);
+                ModelCache::storeBackground(path, quality, *model);
             } catch (...) {
             }
         }
@@ -1167,38 +1180,64 @@ void MainWindow::loadBackground() {
 }
 
 void MainWindow::onBackgroundLoaded(std::shared_ptr<Model> model, const QString& path, const QString& error, int id) {
-    if (id != refLoadId_) return;  // a newer background part was chosen meanwhile
-    refProgress_.reset();
+    const auto job = refJobs_.find(path);
+    if (job == refJobs_.end() || job->second.id != id) return;  // removed from the list, or read again meanwhile
+    refJobs_.erase(job);
     const QString name = QFileInfo(path).fileName();
     if (!model) {
-        viewport_->setBackgroundModel(nullptr);
         setStatus(tx("Could not load the background part %1: %2").arg(name, error));
-        return;
+    } else {
+        refModels_[path] = model;
+        showBackgrounds();
+        if (!viewport_->hasModel()) viewport_->fitToView();  // nothing else open: show the background parts
     }
-    viewport_->setBackgroundModel(model);
-    if (!viewport_->hasModel()) viewport_->fitToView();  // nothing else open: show the background part
-    if (!loading_)
-        flashStatus(viewport_->backgroundVisible() ? tx("Background part: %1 (B shows / hides it)").arg(name)
-                                                   : tx("Background part %1 is hidden (press B to show it)").arg(name));
+    if (!refJobs_.empty()) return;
+    ModelCache::keepBackgrounds(backgroundPartPaths(), refQuality_);
+    if (!model || loading_) return;
+    const int count = int(refModels_.size());
+    if (!viewport_->backgroundVisible())
+        flashStatus(tx("Background parts are hidden (press B to show them)"));
+    else if (count == 1)
+        flashStatus(tx("Background part: %1 (B shows / hides it)").arg(name));
+    else
+        flashStatus(tx("%1 background parts (B shows / hides them)").arg(count));
+}
+
+void MainWindow::showBackgrounds() {
+    std::vector<std::shared_ptr<Model>> models;
+    for (const QString& path : backgroundPartPaths()) {
+        const auto it = refModels_.find(path);
+        if (it != refModels_.end()) models.push_back(it->second);
+    }
+    viewport_->setBackgroundModels(models);
 }
 
 void MainWindow::toggleBackground() {
-    if (QSettings().value("background/path").toString().isEmpty()) {
-        flashStatus(tx("No background part is set. Choose one in Settings > Background Part."));
+    if (backgroundPartPaths().isEmpty()) {
+        flashStatus(tx("No background part is set. Add one in Settings > Background Part."));
         return;
     }
     const bool on = !viewport_->backgroundVisible();
     viewport_->setBackgroundVisible(on);
     QSettings().setValue("background/visible", on);
-    flashStatus(on ? tx("Background part shown") : tx("Background part hidden"));
+    flashStatus(on ? tx("Background parts shown") : tx("Background parts hidden"));
 }
 
 void MainWindow::useAsBackground() {
     if (currentFile_.isEmpty() || !zipEntry_.isEmpty()) return;
-    QSettings().setValue("background/path", QFileInfo(currentFile_).absoluteFilePath());
+    const QString path = QFileInfo(currentFile_).absoluteFilePath();
+    QStringList paths = backgroundPartPaths();
+    for (const QString& p : paths) {
+        if (QFileInfo(p).absoluteFilePath().compare(path, Qt::CaseInsensitive) == 0) {
+            flashStatus(tx("%1 is already a background part").arg(QFileInfo(path).fileName()));
+            return;
+        }
+    }
+    paths << path;
+    QSettings().setValue("background/paths", paths);
     QSettings().setValue("background/visible", true);
     viewport_->setBackgroundVisible(true);
-    loadBackground();
+    loadBackgrounds();
 }
 
 void MainWindow::rememberRecent(const QString& path) {
@@ -1416,9 +1455,9 @@ void MainWindow::openFile(const QString& path) {
                 source = unpackZipModel(path, zipEntry, &skipped);
                 sourceUtf8 = source.toUtf8().toStdString();
             }
-            const auto lock = lockReading(*progress);  // waits while the background part is read
-            if (useCache) model = ModelCache::load(source, int(quality));
+            if (useCache) model = ModelCache::load(source, int(quality));  // CADscout's own file: no waiting
             if (!model) {
+                const auto lock = lockReading(*progress);  // waits while a background part file is read
                 model = loadModelFile(sourceUtf8, quality, progress.get());
                 fresh = true;
             }

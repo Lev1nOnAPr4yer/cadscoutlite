@@ -26,14 +26,14 @@ public:
     // hidden, transparent and selected parts). keepCamera: another file, but the camera stays where it is (arrow keys), so
     // versions of the same part can be compared from the same angle.
     void setModel(std::shared_ptr<Model> model, bool keepView = false, bool keepCamera = false);
-    // Background part: a second model that is always drawn with the open one, in its own file's coordinates, so different
-    // versions of a part can be seen against the part they mount to. It cannot be clicked (clicks go to the open model),
-    // and below full opacity it is see-through. nullptr removes it.
-    void setBackgroundModel(std::shared_ptr<Model> model);
-    void setBackgroundOpacity(float opacity);  // 0.05..1
-    void setBackgroundVisible(bool on);
+    // Background parts: models that are always drawn with the open one, in their own files' coordinates, so different
+    // versions of a part can be seen against the parts they mount to. They cannot be clicked (clicks go to the open model),
+    // and below full opacity they are see-through. Models already shown keep their graphics card copy (no new upload).
+    void setBackgroundModels(const std::vector<std::shared_ptr<Model>>& models);
+    void setBackgroundOpacity(float opacity);  // 0.05..1, shared by all background parts
+    void setBackgroundVisible(bool on);        // shared by all background parts
     bool backgroundVisible() const { return refVisible_; }
-    bool hasBackground() const { return refModel_ != nullptr; }
+    bool hasBackground() const { return !refs_.empty(); }
     // The current view as a picture with a transparent background: no background gradient, print plates or selection
     // highlight, only the model and its edges. Drawn at `scale` times the size of the view (smooth edges) and cropped to
     // the model, with a small margin. Premultiplied ARGB; empty when nothing can be drawn.
@@ -97,12 +97,12 @@ private:
     void renderScene();  // everything paintGL draws, into the framebuffer that is currently bound
     void uploadModel();
     void releaseGpu();
-    void releaseRefGpu();
     // Puts a model's triangle batches and edge lines on the graphics card.
     void uploadMesh(const Model& m, std::vector<std::unique_ptr<GpuBatch>>& batches, QOpenGLVertexArrayObject& edgeVao,
                     QOpenGLBuffer& edgeVbo, int& edgeCount);
-    void uploadRef();
-    bool refShown() const { return refModel_ && refVisible_; }
+    void uploadRef();  // puts background parts that are not on the graphics card yet there
+    bool refShown() const { return !refs_.empty() && refVisible_; }
+    bool refHasSurfaces() const;  // a background part has triangles (not only lines)
     // The sphere around everything drawn: the open model (with its plates) and the background part when it is shown.
     void sceneSphere(QVector3D& centre, float& radius) const;
     void drawRefMeshes(const QMatrix4x4& mvp, const QMatrix4x4& view, float alpha);
@@ -118,17 +118,21 @@ private:
     enum class EdgeSet { All, SurfaceEdges, LinesOnly };
     void drawEdges(EdgeSet set = EdgeSet::All);  // skips hidden parts' lines
 
-    // Background part (see setBackgroundModel)
-    std::shared_ptr<Model> refModel_;
+    // Background parts (see setBackgroundModels), each with its own graphics card buffers.
+    struct RefMesh {
+        std::shared_ptr<Model> model;
+        bool uploaded = false;
+        std::vector<std::unique_ptr<GpuBatch>> gpu;
+        QOpenGLVertexArrayObject edgeVao;
+        QOpenGLBuffer edgeVbo{QOpenGLBuffer::VertexBuffer};
+        int edgeCount = 0;
+    };
+    std::vector<std::unique_ptr<RefMesh>> refs_;
     bool refPendingUpload_ = false;
     bool refVisible_ = true;
     float refOpacity_ = 0.4f;
-    QVector3D refCenter_{0, 0, 0};
+    QVector3D refCenter_{0, 0, 0};  // sphere around all background parts
     float refRadius_ = 1.f;
-    std::vector<std::unique_ptr<GpuBatch>> refGpu_;
-    QOpenGLVertexArrayObject refEdgeVao_;
-    QOpenGLBuffer refEdgeVbo_{QOpenGLBuffer::VertexBuffer};
-    int refEdgeCount_ = 0;
 
     QMatrix4x4 projMatrix() const;
     QMatrix4x4 viewMatrix() const;

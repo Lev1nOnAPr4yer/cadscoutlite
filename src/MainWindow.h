@@ -5,6 +5,7 @@
 #include <QMainWindow>
 #include <QPointer>
 #include <QTimer>
+#include <map>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -71,11 +72,15 @@ private:
     void updateLoadCard();                               // progress card while a file loads (timer)
     void cancelLoad();                                   // Cancel button / Esc while loading
     void browseFolder(int step);  // opens the next (+1) or previous (-1) model file in the current file's folder
-    // Background part (Settings > Background Part, key B): a second model always shown with the open one.
-    void loadBackground();        // (re)reads the file set in the settings on a background thread; none set: removes it
+    // Background parts (Settings > Background Part, key B): models always shown with the open one.
+    // loadBackgrounds brings the shown parts in line with the list in the settings: new ones are read (each on its own
+    // thread, from the cache when possible), removed ones disappear; a changed mesh quality reads all of them again.
+    void loadBackgrounds();
+    void startBackgroundLoad(const QString& path, int quality);
     void onBackgroundLoaded(std::shared_ptr<Model> model, const QString& path, const QString& error, int id);
-    void toggleBackground();      // key B: show / hide it
-    void useAsBackground();       // top bar menu: the open file becomes the background part
+    void showBackgrounds();       // hands the loaded parts to the view, in the order of the list
+    void toggleBackground();      // key B: show / hide them
+    void useAsBackground();       // top bar menu: adds the open file to the background parts
     void rememberRecent(const QString& path);
     void showRecentMenu();
     void openRecent(const QString& path);
@@ -120,9 +125,15 @@ private:
     bool keepCameraNext_ = false;  // the next load is another file opened with the arrow keys: keep the camera
     bool loadKeepsCamera_ = false;  // the running load keeps the camera (keepCameraNext_ when it started)
     bool keepCameraBrowse_ = true;  // Settings > General: the arrow keys keep the camera angle
-    std::vector<QPointer<QThread>> refLoaders_;   // background part loads (an old one may still be finishing)
-    std::shared_ptr<LoadProgress> refProgress_;  // the newest background part load (cancelled by a newer one)
-    int refLoadId_ = 0;                          // only the newest background part load is used
+    struct RefJob {
+        std::shared_ptr<LoadProgress> progress;
+        int id = 0;
+    };
+    std::vector<QPointer<QThread>> refLoaders_;              // background part loads (old ones may still be finishing)
+    std::map<QString, std::shared_ptr<Model>> refModels_;    // loaded background parts by path
+    std::map<QString, RefJob> refJobs_;                      // background parts being read (only the newest job per path counts)
+    int refLoadId_ = 0;
+    int refQuality_ = -1;                                    // mesh quality of the loaded background parts
     QString info_;
     QString currentFile_;
     QString previousFile_;  // the file shown before a load started: back to it when the load is cancelled or fails

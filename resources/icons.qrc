@@ -8,6 +8,7 @@
     <file alias="cube.svg">icons/cube.svg</file>
     <file alias="settings.svg">icons/settings.svg</file>
     <file alias="minus.svg">icons/minus.svg</file>
+    <file alias="plus.svg">icons/plus.svg</file>
     <file alias="square.svg">icons/square.svg</file>
     <file alias="copy.svg">icons/copy.svg</file>
     <file alias="camera.svg">icons/camera.svg</file>

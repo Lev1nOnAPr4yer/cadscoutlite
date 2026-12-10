@@ -24,11 +24,12 @@ public:
     bool browseWithArrows() const;  // Lite only
     bool autoReload() const;  // Lite only
     bool keepCameraWhenBrowsing() const;  // the arrow keys keep the camera angle
-    QString backgroundPath() const;       // background part file, empty = none
+    QStringList backgroundPaths() const;  // background part files, in list order
     int backgroundOpacity() const;        // percent, 5..100
     bool backgroundVisible() const;
     bool useInches() const;   // Lite only
-    int languageSetting() const;  // Lite only: 0 = like Windows, 1..5 = English, Português, Deutsch, Español, Slovenčina
+    bool explorerMenu() const;  // "View with CADscout" in the Explorer right-click menu
+    bool startMenu() const;     // Start menu shortcut (Windows search) and the "Open with" name
     bool cacheEnabled() const;
     int cacheLimitMegabytes() const;
     double cacheMinSeconds() const;
@@ -56,6 +57,7 @@ private:
     void buildPlateItems(int category, const PlateSettings& plate);
     void buildCacheItems(int category);
     void buildBackgroundItems(int category);
+    void rebuildBackgroundRows();  // one row per background part: path, choose another file, remove
     void refresh();
     void apply(const Controls& c);
     void accept() override;
@@ -76,11 +78,13 @@ private:
     QCheckBox* arrows_ = nullptr;  // Lite: Left/Right arrow keys open the previous/next file
     QCheckBox* reload_ = nullptr;  // Lite: reload the file when it changes on disk
     QCheckBox* keepCamera_ = nullptr;  // the arrow keys keep the camera angle
-    QLineEdit* refPath_ = nullptr;     // background part file
+    QStringList refPaths_;             // background part files
+    QVBoxLayout* refRows_ = nullptr;   // their rows
     QSlider* refOpacity_ = nullptr;
     QCheckBox* refVisible_ = nullptr;
     QComboBox* units_ = nullptr;   // Lite: sizes in millimetres or inches
-    QComboBox* language_ = nullptr;  // Lite: interface language
+    QCheckBox* explorerMenu_ = nullptr;
+    QCheckBox* startMenu_ = nullptr;
     QComboBox* quality_;
     QCheckBox* cacheOn_ = nullptr;
     QComboBox* cacheLimit_ = nullptr;
