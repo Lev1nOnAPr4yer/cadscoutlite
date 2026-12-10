@@ -12,6 +12,7 @@
 #include <QQuaternion>
 #include <QVector2D>
 #include <QVector3D>
+#include <QVariantAnimation>
 #include "Controls.h"
 #include "PlateSettings.h"
 #include "StepLoader.h"
@@ -198,6 +199,13 @@ private:
     Qt::MouseButton dragButton_ = Qt::NoButton;
     QPoint last_;
     QVector3D pivot_;
+    bool pivotShown_ = false;  // an orbit is running: a small marker shows the point it turns around
+    // View cube clicks turn the camera smoothly to the new view (orientation, and the fit of the model).
+    QVariantAnimation viewAnim_;
+    QQuaternion animFromQ_, animToQ_;
+    QVector3D animFromT_, animToT_;
+    float animFromD_ = 1.f, animToD_ = 1.f;
+    void fitValues(QVector3D& target, float& distance) const;  // where fitToView puts the camera
     float panDepth_ = 1.f;
     int selected_ = -1;
     QPoint pressPos_;

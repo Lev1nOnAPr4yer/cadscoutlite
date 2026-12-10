@@ -18,8 +18,8 @@ and OpenCASCADE 8 (reads CAD files and turns surfaces into triangles). Libraries
 switches any more; notes below that still mention Full or the Store describe the history of the code.
 - **CADscoutLite.exe** – minimal frameless window (no Windows title bar: own top bar with "CAD**scout** Lite" at the left,
   the file name in the middle, min/max/close buttons, resize grips; `MainWindow::buildWindowControls`/`TitleLabel`),
-  icon-only toolbar, perspective toggle. The assembly tree, ViewCube, Fit and Edges buttons are still created by the
-  code but hidden (left from the shared Full/Lite code).
+  icon-only toolbar, perspective toggle, view cube in the bottom-left corner (since 0.7.0). The assembly tree, Fit and Edges
+  buttons are still created by the code but hidden (left from the shared Full/Lite code).
 
 How it works:
 - `main.cpp` – sets up OpenGL 3.3, reads command-line options: a file path, `--screenshot <file>`, `--tree`,
@@ -30,7 +30,14 @@ How it works:
   (triangle batches per colour, parts, tree nodes, edge lines, bounds).
 - `Viewport` – OpenGL drawing, camera (orbit/pan/zoom, perspective/orthographic), click-to-select a part
   (picking via an off-screen buffer), gradient background, light/dark theme.
-- `ViewCube` – clickable orientation cube in the corner (Z is up).
+- `ViewCube` – clickable orientation cube in the bottom-left corner (Z is up; user request 0.7.0, "like Siemens NX"): a
+  click on a face, edge zone or corner zone calls `Viewport::setViewDirection`, which turns the camera there smoothly
+  (`viewAnim_`, 350 ms slerp of the orientation plus the fit target/distance from `fitValues`; stopped by a mouse press,
+  the wheel or `fitToView`). The cube follows the view through `Viewport::orientationChanged`.
+- Orbit pivot: an orbit turns around the surface point under the cursor where the button went down (`beginDrag` /
+  `pickPoint`; model centre when the press is on empty space). The user asked for this ("like STAR-CCM+") in 0.7.0 although
+  it already worked that way, so a marker was added: while an orbit moves, `paintGL` draws a small orange ring at `pivot_`
+  (QPainter over the GL picture; not in snapshots).
 - Mouse drags (both apps): the mode (orbit / pan / zoom) is re-checked on every mouse move (`Viewport::mouseMoveEvent`), so pressing
   or releasing Shift/Ctrl/Alt while the button is held switches mode at once, as in SolidWorks (`beginDrag` re-sets the pivot).
 - `Controls.h` – mouse bindings, saved with QSettings. Default since 0.5.0 = the old "classic" layout (left = orbit,

@@ -298,7 +298,10 @@ MainWindow::MainWindow() {
     addShortcut(QKeySequence::New, [this] { newWindow(); });
     addShortcut(Qt::Key_B, [this] { toggleBackground(); });
 
+    // View cube in the bottom-left corner: a click on a face, edge or corner turns the view to look from there.
     cube_ = new ViewCube(viewport_);
+    connect(cube_, &ViewCube::viewRequested, viewport_, &Viewport::setViewDirection);
+    connect(viewport_, &Viewport::orientationChanged, cube_, &ViewCube::setOrientation);
     viewport_->goHome();
 
     homePanel_ = new Panel(viewport_);
@@ -317,7 +320,6 @@ MainWindow::MainWindow() {
     treeBtn_->hide();
     fitBtn->hide();
     edgesBtn->hide();
-    cube_->hide();
 
     // Perspective toggle (checked = perspective), placed before Home in the corner panel
     perspBtn_ = new QToolButton(homePanel_);
@@ -634,7 +636,7 @@ void MainWindow::layoutOverlays() {
     treeBtn_->move(0, (h - treeBtn_->height()) / 2);
     treeBtn_->raise();
 
-    cube_->move(w - cube_->width() - 10, h - cube_->height() - 10);
+    cube_->move(4, h - cube_->height() - 4);
     cube_->raise();
     homePanel_->adjustSize();
     // The open info panel covers the right side of the view: the corner buttons and the loading card move left of it.

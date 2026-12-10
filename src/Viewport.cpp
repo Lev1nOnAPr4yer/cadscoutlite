@@ -3,6 +3,7 @@
 #include "Translate.h"
 
 #include <QMouseEvent>
+#include <QPainter>
 #include <QTimer>
 #include <QWheelEvent>
 #include <algorithm>
@@ -79,6 +80,19 @@ QQuaternion isoOrientation() {
 
 Viewport::Viewport(QWidget* parent) : QOpenGLWidget(parent), orientation_(isoOrientation()) {
     setFocusPolicy(Qt::StrongFocus);
+    viewAnim_.setStartValue(0.0);
+    viewAnim_.setEndValue(1.0);
+    viewAnim_.setDuration(350);
+    viewAnim_.setEasingCurve(QEasingCurve::InOutCubic);
+    connect(&viewAnim_, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) {
+        const float t = v.toFloat();
+        orientation_ = QQuaternion::slerp(animFromQ_, animToQ_, t).normalized();
+        target_ = animFromT_ + (animToT_ - animFromT_) * t;
+        distance_ = animFromD_ + (animToD_ - animFromD_) * t;
+        wheelValid_ = false;
+        emit orientationChanged(orientation_);
+        update();
+    });
 }
 
 Viewport::~Viewport() {
@@ -658,12 +672,17 @@ void Viewport::setPerspectiveEnabled(bool on) {
     update();
 }
 
-void Viewport::fitToView() {
-    wheelValid_ = false;
-    // Fits the open model; only when no model is open, the background part.
+void Viewport::fitValues(QVector3D& target, float& distance) const {
+    // Fits the open model; only when no model is open, the background parts.
     const bool refOnly = !model_ && refShown();
-    target_ = refOnly ? refCenter_ : center_;
-    distance_ = (refOnly ? refRadius_ : radius_) / std::sin(qDegreesToRadians(kFov * 0.5f)) * 1.05f;
+    target = refOnly ? refCenter_ : center_;
+    distance = (refOnly ? refRadius_ : radius_) / std::sin(qDegreesToRadians(kFov * 0.5f)) * 1.05f;
+}
+
+void Viewport::fitToView() {
+    viewAnim_.stop();
+    wheelValid_ = false;
+    fitValues(target_, distance_);
     emit orientationChanged(orientation_);
     update();
 }
@@ -679,8 +698,14 @@ void Viewport::setViewDirection(const QVector3D& towardsCamera) {
     const QVector3D hint = std::abs(back.z()) > 0.999f ? QVector3D(0, 1, 0) : QVector3D(0, 0, 1);
     const QVector3D right = QVector3D::crossProduct(hint, back).normalized();
     const QVector3D up = QVector3D::crossProduct(back, right);
-    orientation_ = QQuaternion::fromAxes(right, up, back);
-    fitToView();
+    // Turns there smoothly (like the view cube of NX), ending fitted to the model.
+    viewAnim_.stop();
+    animFromQ_ = orientation_;
+    animToQ_ = QQuaternion::fromAxes(right, up, back).normalized();
+    animFromT_ = target_;
+    animFromD_ = distance_;
+    fitValues(animToT_, animToD_);
+    viewAnim_.start();
 }
 
 void Viewport::drawMeshes(const QMatrix4x4& mvp, const QMatrix4x4& view, bool transparentPass) {
@@ -748,7 +773,26 @@ void Viewport::drawEdges(EdgeSet set) {
     edgeVao_.release();
 }
 
-void Viewport::paintGL() { renderScene(); }
+void Viewport::paintGL() {
+    renderScene();
+    if (pivotShown_ && drag_ == Drag::Orbit) {
+        // The point the orbit turns around: a small ring with a dot, drawn over the model.
+        const QVector3D ndc = (projMatrix() * viewMatrix()).map(pivot_);
+        if (ndc.z() > -1.f && ndc.z() < 1.f) {
+            const QPointF c((ndc.x() + 1.f) * 0.5f * width(), (1.f - ndc.y()) * 0.5f * height());
+            QPainter p(this);
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(QColor(0, 0, 0, 140), 3.5));
+            p.drawEllipse(c, 7.0, 7.0);
+            p.setPen(QPen(QColor(255, 140, 26), 2.0));
+            p.drawEllipse(c, 7.0, 7.0);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(255, 140, 26));
+            p.drawEllipse(c, 2.2, 2.2);
+        }
+    }
+}
 
 void Viewport::renderScene() {
     if (pendingUpload_) uploadModel();
@@ -1048,6 +1092,7 @@ void Viewport::scaleAbout(const QVector3D& p, float factor) {
 
 void Viewport::mousePressEvent(QMouseEvent* e) {
     emit pressed();
+    viewAnim_.stop();  // the user takes over from a view cube turn
     wheelValid_ = false;
     if (e->button() == Qt::LeftButton && (e->modifiers() & kModMask) == 0) {
         pressPos_ = e->pos();
@@ -1072,6 +1117,7 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
 void Viewport::beginDrag(Drag mode, const QPoint& pos) {
     drag_ = mode;
     last_ = pos;
+    pivotShown_ = false;
     QVector3D hit;
     const bool found = drag_ != Drag::Zoom && drag_ != Drag::Roll && pickPoint(pos, hit);
     if (drag_ == Drag::Orbit) {
@@ -1122,6 +1168,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
         const QQuaternion r = QQuaternion::fromAxisAndAngle(cameraAxis(1), -d.x() * k) *
                               QQuaternion::fromAxisAndAngle(cameraAxis(0), -d.y() * k);
         rotateAbout(pivot_, r);
+        pivotShown_ = true;
         break;
     }
     case Drag::Pan: {
@@ -1159,10 +1206,13 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
     if (e->button() == dragButton_) {
         drag_ = Drag::None;
         dragButton_ = Qt::NoButton;
+        if (pivotShown_) update();  // remove the pivot marker
+        pivotShown_ = false;
     }
 }
 
 void Viewport::wheelEvent(QWheelEvent* e) {
+    viewAnim_.stop();
     float steps = float(e->angleDelta().y()) / 120.f;
     if (controls_.invertWheel) steps = -steps;
     const QPoint pos = e->position().toPoint();
