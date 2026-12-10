@@ -1122,6 +1122,7 @@ void Viewport::beginDrag(Drag mode, const QPoint& pos) {
     const bool found = drag_ != Drag::Zoom && drag_ != Drag::Roll && pickPoint(pos, hit);
     if (drag_ == Drag::Orbit) {
         pivot_ = found ? hit : center_;
+        orbitSign_ = cameraAxis(1).z() < 0.f ? -1.f : 1.f;
     } else if (drag_ == Drag::Pan) {
         panDepth_ = found ? std::max(QVector3D::dotProduct(hit - eyePosition(), -cameraAxis(2)), distance_ * 1e-3f)
                           : distance_;
@@ -1165,7 +1166,10 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
     }
     case Drag::Orbit: {
         const float k = 0.4f;
-        const QQuaternion r = QQuaternion::fromAxisAndAngle(cameraAxis(1), -d.x() * k) *
+        // Turntable: sideways turns around the vertical (Z) axis through the pivot, up/down tilts about the screen's
+        // horizontal axis. Free: both about screen axes, which slowly tips the model when the mouse moves in circles.
+        const QVector3D yawAxis = controls_.turntable ? QVector3D(0, 0, 1) * orbitSign_ : cameraAxis(1);
+        const QQuaternion r = QQuaternion::fromAxisAndAngle(yawAxis, -d.x() * k) *
                               QQuaternion::fromAxisAndAngle(cameraAxis(0), -d.y() * k);
         rotateAbout(pivot_, r);
         pivotShown_ = true;

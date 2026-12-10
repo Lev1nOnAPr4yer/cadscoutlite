@@ -9,17 +9,16 @@
 namespace {
 struct FaceDef {
     QVector3D n, u, v;
-    const char* label;
 };
 
-// Right-handed (u x v = n) so text is never mirrored.
+// Right-handed (u x v = n). The faces carry no text (user request 0.8.0).
 const FaceDef kFaces[6] = {
-    {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, "RIGHT"},
-    {{-1, 0, 0}, {0, 0, 1}, {0, 1, 0}, "LEFT"},
-    {{0, 1, 0}, {0, 0, 1}, {1, 0, 0}, "BACK"},
-    {{0, -1, 0}, {1, 0, 0}, {0, 0, 1}, "FRONT"},
-    {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}, "TOP"},
-    {{0, 0, -1}, {0, 1, 0}, {1, 0, 0}, "BOTTOM"},
+    {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}},
+    {{-1, 0, 0}, {0, 0, 1}, {0, 1, 0}},
+    {{0, 1, 0}, {0, 0, 1}, {1, 0, 0}},
+    {{0, -1, 0}, {1, 0, 0}, {0, 0, 1}},
+    {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}},
+    {{0, 0, -1}, {0, 1, 0}, {1, 0, 0}},
 };
 
 constexpr float kZone = 0.6f;
@@ -73,10 +72,14 @@ ViewCube::Hit ViewCube::hitTest(const QPointF& p) const {
     return {};
 }
 
-QVector3D ViewCube::hitDirection(const Hit& h) const {
+// The zone as a whole-number vector: (1,0,0) a face, (1,0,1) an edge, (1,1,1) a corner. Zones on different faces with
+// the same vector give the same view.
+QVector3D ViewCube::zoneVector(const Hit& h) const {
     const FaceDef& d = kFaces[h.face];
-    return (d.n + d.u * float(h.zoneA - 1) + d.v * float(h.zoneB - 1)).normalized();
+    return d.n + d.u * float(h.zoneA - 1) + d.v * float(h.zoneB - 1);
 }
+
+QVector3D ViewCube::hitDirection(const Hit& h) const { return zoneVector(h).normalized(); }
 
 void ViewCube::paintEvent(QPaintEvent*) {
     QPainter p(this);
@@ -93,10 +96,6 @@ void ViewCube::paintEvent(QPaintEvent*) {
     auto depth = [&](int f) { return orientation_.conjugated().rotatedVector(kFaces[f].n).z(); };
     std::sort(order, order + 6, [&](int a, int b) { return depth(a) < depth(b); });
 
-    QFont font = p.font();
-    font.setPixelSize(20);
-    font.setBold(true);
-
     for (int f : order) {
         if (!faceVisible(f)) continue;
         QPolygonF poly;
@@ -107,30 +106,32 @@ void ViewCube::paintEvent(QPaintEvent*) {
         p.setPen(QPen(QColor(140, 146, 158), 1.2));
         p.setBrush(fill);
         p.drawPolygon(poly);
-
-        const QPointF o = facePoint(f, 0, 0);
-        const QPointF pu = facePoint(f, 1, 0) - o;
-        const QPointF pv = facePoint(f, 0, 1) - o;
-        p.save();
-        p.setTransform(QTransform(pu.x(), pu.y(), -pv.x(), -pv.y(), o.x(), o.y()), true);
-        p.scale(0.02, 0.02);
-        p.setFont(font);
-        p.setPen(QColor(70, 76, 90));
-        p.drawText(QRectF(-50, -50, 100, 100), Qt::AlignCenter, kFaces[f].label);
-        p.restore();
     }
 
-    if (hover_.face >= 0 && faceVisible(hover_.face)) {
-        const int f = hover_.face;
-        const float a0 = zoneLo(hover_.zoneA), a1 = zoneHi(hover_.zoneA);
-        const float b0 = zoneLo(hover_.zoneB), b1 = zoneHi(hover_.zoneB);
-        QPolygonF z;
-        z << facePoint(f, a0, b0) << facePoint(f, a1, b0) << facePoint(f, a1, b1) << facePoint(f, a0, b1);
+    // Highlight every zone that gives the view a click would give: an edge zone lights up on both faces of the edge, a
+    // corner zone on all three faces of the corner, so hovering either side of an edge shows the same thing.
+    if (hover_.face >= 0) {
+        const QVector3D want = zoneVector(hover_);
         QColor hl = accent;
         hl.setAlpha(140);
         p.setPen(Qt::NoPen);
         p.setBrush(hl);
-        p.drawPolygon(z);
+        for (int f = 0; f < 6; ++f) {
+            if (!faceVisible(f)) continue;
+            for (int za = 0; za < 3; ++za) {
+                for (int zb = 0; zb < 3; ++zb) {
+                    Hit h;
+                    h.face = f;
+                    h.zoneA = za;
+                    h.zoneB = zb;
+                    if ((zoneVector(h) - want).lengthSquared() > 0.01f) continue;
+                    const float a0 = zoneLo(za), a1 = zoneHi(za), b0 = zoneLo(zb), b1 = zoneHi(zb);
+                    QPolygonF z;
+                    z << facePoint(f, a0, b0) << facePoint(f, a1, b0) << facePoint(f, a1, b1) << facePoint(f, a0, b1);
+                    p.drawPolygon(z);
+                }
+            }
+        }
     }
 
     // Axis triad inside the cube

@@ -33,11 +33,17 @@ How it works:
 - `ViewCube` – clickable orientation cube in the bottom-left corner (Z is up; user request 0.7.0, "like Siemens NX"): a
   click on a face, edge zone or corner zone calls `Viewport::setViewDirection`, which turns the camera there smoothly
   (`viewAnim_`, 350 ms slerp of the orientation plus the fit target/distance from `fitValues`; stopped by a mouse press,
-  the wheel or `fitToView`). The cube follows the view through `Viewport::orientationChanged`.
+  the wheel or `fitToView`). The cube follows the view through `Viewport::orientationChanged`. Since 0.8.0 the faces have no
+  text, and hovering lights up every zone that gives the same view (`ViewCube::zoneVector`: an edge zone on both faces of
+  the edge, a corner zone on all three faces), because clicking either side of an edge gives the same 45° view.
 - Orbit pivot: an orbit turns around the surface point under the cursor where the button went down (`beginDrag` /
   `pickPoint`; model centre when the press is on empty space). The user asked for this ("like STAR-CCM+") in 0.7.0 although
   it already worked that way, so a marker was added: while an orbit moves, `paintGL` draws a small orange ring at `pivot_`
-  (QPainter over the GL picture; not in snapshots).
+  (QPainter over the GL picture; not in snapshots). 0.8.0: the user found the free rotation odd (moving the mouse in circles
+  tipped the model over, needing Ctrl+drag roll to fix), so the default orbit is now a turntable: sideways = turn about the
+  world Z axis through the pivot (sign flipped when the view is upside down, `orbitSign_`), up/down = tilt about the screen's
+  horizontal axis. Settings > Controls "Orbit style" (`Controls::turntable`, `controls/turntable`, default on) brings back
+  the free rotation.
 - Mouse drags (both apps): the mode (orbit / pan / zoom) is re-checked on every mouse move (`Viewport::mouseMoveEvent`), so pressing
   or releasing Shift/Ctrl/Alt while the button is held switches mode at once, as in SolidWorks (`beginDrag` re-sets the pivot).
 - `Controls.h` – mouse bindings, saved with QSettings. Default since 0.5.0 = the old "classic" layout (left = orbit,

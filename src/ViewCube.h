@@ -32,6 +32,7 @@ private:
     QPointF facePoint(int face, float a, float b) const;
     bool faceVisible(int face) const;
     Hit hitTest(const QPointF& p) const;
+    QVector3D zoneVector(const Hit& h) const;
     QVector3D hitDirection(const Hit& h) const;
 
     QQuaternion orientation_;

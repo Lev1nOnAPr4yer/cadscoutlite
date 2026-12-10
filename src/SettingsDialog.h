@@ -76,6 +76,7 @@ private:
     QComboBox* button_[kBindings];
     QComboBox* modifier_[kBindings];
     QCheckBox* invert_;
+    QCheckBox* turntable_ = nullptr;
     QCheckBox* arrows_ = nullptr;  // Lite: Left/Right arrow keys open the previous/next file
     QCheckBox* reload_ = nullptr;  // Lite: reload the file when it changes on disk
     QCheckBox* keepCamera_ = nullptr;  // the arrow keys keep the camera angle

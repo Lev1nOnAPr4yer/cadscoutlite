@@ -445,6 +445,12 @@ void SettingsDialog::buildControlsItems(int cat) {
 
     invert_ = new FlatCheckBox(tx("Reverse the direction of mouse wheel zoom"));
     addItem(cat, tx("Invert wheel"), QString(), invert_);
+
+    turntable_ = new FlatCheckBox(tx("Keep the model upright while orbiting (turntable)"));
+    addItem(cat, tx("Orbit style"),
+            tx("On: moving the mouse sideways turns the model around its vertical (Z) axis and up/down tilts it, so it never "
+               "tips over when the mouse moves in circles. Off: free rotation in every direction."),
+            turntable_);
 }
 
 void SettingsDialog::buildShortcutItems(int cat) {
@@ -844,6 +850,7 @@ void SettingsDialog::apply(const Controls& c) {
             if (kMods[k] == all[i]->modifier) modifier_[i]->setCurrentIndex(k);
     }
     invert_->setChecked(c.invertWheel);
+    turntable_->setChecked(c.turntable);
     refreshControlsTable();
 }
 
@@ -855,6 +862,7 @@ Controls SettingsDialog::controls() const {
         all[i]->modifier = kMods[modifier_[i]->currentIndex()];
     }
     c.invertWheel = invert_->isChecked();
+    c.turntable = turntable_->isChecked();
     return c;
 }
 

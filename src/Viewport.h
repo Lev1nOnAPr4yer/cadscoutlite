@@ -199,7 +199,8 @@ private:
     Qt::MouseButton dragButton_ = Qt::NoButton;
     QPoint last_;
     QVector3D pivot_;
-    bool pivotShown_ = false;  // an orbit is running: a small marker shows the point it turns around
+    bool pivotShown_ = false;
+    float orbitSign_ = 1.f;  // turntable: -1 when the view is upside down, so the model still follows the mouse  // an orbit is running: a small marker shows the point it turns around
     // View cube clicks turn the camera smoothly to the new view (orientation, and the fit of the model).
     QVariantAnimation viewAnim_;
     QQuaternion animFromQ_, animToQ_;
