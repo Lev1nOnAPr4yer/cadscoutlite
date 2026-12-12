@@ -456,6 +456,7 @@ void SettingsDialog::buildShortcutItems(int cat) {
     table->addRow(tx("Snapshot"), {"Ctrl", "C"}, tx("Model loaded"), tx("Built-in"), false);
     table->addRow(tx("Reload file"), {"F5"}, tx("Model loaded"), tx("Built-in"), false);
     table->addRow(tx("Move the section plane by one step"), {"↑ / ↓"}, tx("Section view on"), tx("Built-in"), false);
+    table->addRow(tx("Probe: coordinates of the point under the mouse"), {"."}, tx("Model loaded"), tx("Built-in"), false);
     table->addRow(tx("Open in new window"), {"Ctrl", "N"}, tx("Anywhere"), tx("Built-in"), false);
     table->addRow(tx("Cancel loading"), {"Esc"}, tx("While a file loads"), tx("Built-in"), false);
     table->addRow(tx("Hide a part, make it transparent"), {tx("Right Button")}, tx("Click on a part"), tx("Built-in"), false);

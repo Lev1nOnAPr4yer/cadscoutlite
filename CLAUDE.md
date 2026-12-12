@@ -337,8 +337,11 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
   included, is tinted by it. `drawEdges` skips transparent parts with surfaces. Print plates are drawn before the glass.
   Limit: the inside of a see-through part itself is no longer visible through its front wall. Checked here with a Linux test
   build under Xvfb (boxes), not yet by the user.
-- Section view (0.10.0, user request): scissors button (`sectionBtn_`, Tabler "cut" icon) in the bottom-right corner opens a
-  card above it (`buildSectionCard`): X / Y / Z, Flip, slider + number box (0.1 mm), Step (default 20, `section/step`;
+- Section view (0.10.0, user request): scissors button (`sectionBtn_`, Tabler "cut" icon, checkable = on/off) in the
+  bottom-right corner. 0.11.0 (user request: the settings should not stay open): switching it on opens the card above it;
+  choosing X / Y / Z closes it again (then the Up/Down keys move the plane), as do a click in the view and Esc
+  (`showSectionCard`; Flip, slider and Step keep it open). While the section is on, a second button left of the scissors
+  (`sectionSettingsBtn_`, Tabler "adjustments-horizontal") opens/closes the card. Card (`buildSectionCard`): X / Y / Z, Flip, slider + number box (0.1 mm), Step (default 20, `section/step`;
   axis and flip are remembered too, `section/axis`, `section/flip`; on/off and the position are not). Up/Down keys
   (`stepSection`): from a position between steps they snap to the next whole step (15 -> 20 up, 0 down), then move by one
   step. The range is the open model's box along the axis (background parts when nothing is open), widened to whole steps;
@@ -350,5 +353,11 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
   open model's colours come first, so where a model part lies inside an opaque background part the model's colour shows.
   Needs closed solids. See-through parts are cut but not filled. No outline along the cut. Checked with the Linux test build
   (boxes); the card itself was not seen (the full app cannot be built here).
+- Probe (0.11.0, user request, "like STAR-CCM+"): the "." key (`MainWindow::probeAtCursor`) shows the X / Y / Z of the
+  surface point under the mouse in the click card (`popup_`) and the status bar, in the file's unit (2 decimals; inches with
+  3 when Settings shows inches), and `Viewport::probe` marks the point with a blue dot (`probeShown_`, cleared by a mouse press,
+  Esc or opening a file). It uses `pickPoint`, so hidden and see-through parts are skipped and opaque background parts count.
+  The depth pass of `pickPoint` also draws the section's filled cut faces, so probe, orbit pivot and wheel zoom hit the cut face
+  (checked with the Linux test build: Z = 20.00 on a cut at Z = 20).
 - "Drop a 3D model here" (`hint_`, `MainWindow::updateHint`) only shows on an empty view: not while loading and not while
   background parts are shown.

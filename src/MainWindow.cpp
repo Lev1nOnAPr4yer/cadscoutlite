@@ -66,6 +66,9 @@ public:
     explicit Panel(QWidget* parent) : QWidget(parent) {}
 
 protected:
+    // A click on the card's background stays on the card (it must not turn the model or close the card).
+    void mousePressEvent(QMouseEvent* e) override { e->accept(); }
+
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
@@ -290,6 +293,8 @@ MainWindow::MainWindow() {
     addShortcut(Qt::Key_Escape, [this] {
         if (loading_) cancelLoad();
         if (popup_) popup_->hide();
+        viewport_->clearProbe();
+        if (sectionCard_ && sectionCard_->isVisible()) showSectionCard(false);
         if (infoTab_ && infoTab_->isChecked()) infoTab_->setChecked(false);
     });
     addShortcut(Qt::Key_F, [this] { viewport_->fitToView(); });
@@ -325,11 +330,24 @@ MainWindow::MainWindow() {
     sectionBtn_->setCursor(Qt::PointingHandCursor);
     sectionBtn_->setFocusPolicy(Qt::NoFocus);
     sectionBtn_->setStyleSheet(btnStyle);
+    sectionSettingsBtn_ = new QToolButton(homePanel_);
+    sectionSettingsBtn_->setCheckable(true);
+    sectionSettingsBtn_->setIconSize(QSize(20, 20));
+    setBtnIcon(sectionSettingsBtn_, "adjustments-horizontal");
+    sectionSettingsBtn_->setToolTip(tx("Section Settings"));
+    sectionSettingsBtn_->setCursor(Qt::PointingHandCursor);
+    sectionSettingsBtn_->setFocusPolicy(Qt::NoFocus);
+    sectionSettingsBtn_->setStyleSheet(btnStyle);
+    sectionSettingsBtn_->hide();
+    homeRow->setSpacing(4);
+    homeRow->addWidget(sectionSettingsBtn_);
     homeRow->addWidget(sectionBtn_);
     connect(sectionBtn_, &QToolButton::toggled, this, &MainWindow::setSectionOn);
+    connect(sectionSettingsBtn_, &QToolButton::clicked, this, [this] { showSectionCard(!sectionCard_->isVisible()); });
     buildSectionCard(btnStyle);
     addShortcut(Qt::Key_Up, [this] { stepSection(+1); });
     addShortcut(Qt::Key_Down, [this] { stepSection(-1); });
+    addShortcut(Qt::Key_Period, [this] { probeAtCursor(); });
 
     // Right click in the view (without dragging): hide the part under the cursor, show all again.
     connect(viewport_, &Viewport::contextRequested, this, &MainWindow::showPartMenu);
@@ -394,7 +412,10 @@ MainWindow::MainWindow() {
         popup_->show();
         popup_->raise();
     };
-    connect(viewport_, &Viewport::pressed, this, [this] { popup_->hide(); });
+    connect(viewport_, &Viewport::pressed, this, [this] {
+        popup_->hide();
+        if (sectionCard_ && sectionCard_->isVisible()) showSectionCard(false);  // a click in the view closes the card
+    });
     connect(viewport_, &Viewport::graphicsFailed, this,
             [this](const QString& message) { QMessageBox::critical(this, "CADscout", message); });
     connect(viewport_, &Viewport::partClicked, this, [this, showPopup](int part, const QPoint& pos) {
@@ -1444,6 +1465,7 @@ void MainWindow::openFile(const QString& path) {
     loadKeepsCamera_ = keepCamera;
     browseFrom_.clear();  // set again only if this file fails
     if (popup_) popup_->hide();
+    viewport_->clearProbe();
     previousFile_ = currentFile_;
     currentFile_ = path;
     previousZipEntry_ = zipEntry_;
@@ -1643,7 +1665,10 @@ void MainWindow::buildSectionCard(const QString& btnStyle) {
         b->setCursor(Qt::PointingHandCursor);
         b->setFocusPolicy(Qt::NoFocus);
         b->setStyleSheet(smallStyle);
-        connect(b, &QToolButton::clicked, this, [this, a] { setSectionAxis(a); });
+        connect(b, &QToolButton::clicked, this, [this, a] {
+            setSectionAxis(a);
+            showSectionCard(false);  // axis chosen: the card closes, the arrow keys move the plane
+        });
         axisBtns_[a] = b;
         top->addWidget(b);
     }
@@ -1722,13 +1747,42 @@ void MainWindow::setSectionOn(bool on) {
         sectionBtn_->setChecked(false);
         return;
     }
+    sectionSettingsBtn_->setVisible(on);
+    if (on) updateSectionRange();
+    else viewport_->setSection(false, sectionAxis_, float(sectionPos_), sectionFlip_);
+    showSectionCard(on);  // switched on: the card opens to choose the axis
+}
+
+void MainWindow::showSectionCard(bool on) {
+    on = on && sectionBtn_->isChecked();
     sectionCard_->setVisible(on);
-    if (on) {
-        updateSectionRange();
-        layoutOverlays();
-    } else {
-        viewport_->setSection(false, sectionAxis_, float(sectionPos_), sectionFlip_);
+    sectionSettingsBtn_->setChecked(on);
+    layoutOverlays();
+}
+
+void MainWindow::probeAtCursor() {
+    const QPoint pos = viewport_->mapFromGlobal(QCursor::pos());
+    if (!viewport_->rect().contains(pos)) return;
+    QVector3D w;
+    if (!viewport_->probe(pos, w)) {
+        popup_->hide();
+        flashStatus(tx("No surface under the mouse"));
+        return;
     }
+    // Inches only where the file's unit is known to be millimetres (as for sizes).
+    const bool inch = inches_ && !sizeUnit_.isEmpty();
+    const float k = inch ? 1.f / 25.4f : 1.f;
+    const QString unit = inch ? QString(" in") : sizeUnit_;
+    auto num = [&](float v) { return QString::number(double(v * k), 'f', inch ? 3 : 2); };
+    const QString text = QString("X %1   Y %2   Z %3%4").arg(num(w.x()), num(w.y()), num(w.z()), unit);
+    popup_->setText(QString("<b>X</b> %1 &nbsp; <b>Y</b> %2 &nbsp; <b>Z</b> %3%4")
+                        .arg(num(w.x()), num(w.y()), num(w.z()), unit.toHtmlEscaped()));
+    popup_->adjustSize();
+    popup_->move(std::clamp(pos.x() + 14, 8, std::max(8, viewport_->width() - popup_->width() - 8)),
+                 std::clamp(pos.y() + 14, 8, std::max(8, viewport_->height() - popup_->height() - 8)));
+    popup_->show();
+    popup_->raise();
+    setStatus(tx("Probe: %1").arg(text));
 }
 
 void MainWindow::setSectionAxis(int axis) {

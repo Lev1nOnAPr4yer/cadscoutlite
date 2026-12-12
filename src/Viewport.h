@@ -70,6 +70,10 @@ public:
     // filled face where they are cut. Without flip the side with the larger coordinates is removed.
     void setSection(bool on, int axis, float position, bool flip);
     bool sectionOn() const { return section_; }
+    // Probe (the "." key): the surface point under a view position, marked with a small dot until clearProbe or the next
+    // mouse press. False when there is no surface there.
+    bool probe(const QPoint& pos, QVector3D& world);
+    void clearProbe();
     // The range of the open model (or of the background parts when no model is open) along an axis; false when empty.
     bool sceneRange(int axis, float& lo, float& hi) const;
 
@@ -246,6 +250,8 @@ private:
     QPoint last_;
     QVector3D pivot_;
     bool pivotShown_ = false;
+    bool probeShown_ = false;
+    QVector3D probe_;
     float orbitSign_ = 1.f;  // turntable: -1 when the view is upside down, so the model still follows the mouse  // an orbit is running: a small marker shows the point it turns around
     // View cube clicks turn the camera smoothly to the new view (orientation, and the fit of the model).
     QVariantAnimation viewAnim_;

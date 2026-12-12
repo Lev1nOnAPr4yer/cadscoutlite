@@ -196,6 +196,19 @@ void Viewport::initializeGL() {
     if (refPendingUpload_) uploadRef();
 }
 
+bool Viewport::probe(const QPoint& pos, QVector3D& world) {
+    probeShown_ = pickPoint(pos, world);
+    probe_ = world;
+    update();
+    return probeShown_;
+}
+
+void Viewport::clearProbe() {
+    if (!probeShown_) return;
+    probeShown_ = false;
+    update();
+}
+
 void Viewport::setSection(bool on, int axis, float position, bool flip) {
     section_ = on;
     sectionAxis_ = std::clamp(axis, 0, 2);
@@ -1050,6 +1063,18 @@ void Viewport::drawEdges(EdgeSet set) {
 
 void Viewport::paintGL() {
     renderScene();
+    if (probeShown_) {
+        // The probed point: a small blue dot with a white ring, drawn over the model.
+        const QVector3D ndc = (projMatrix() * viewMatrix()).map(probe_);
+        if (ndc.z() > -1.f && ndc.z() < 1.f) {
+            const QPointF c((ndc.x() + 1.f) * 0.5f * width(), (1.f - ndc.y()) * 0.5f * height());
+            QPainter p(this);
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(QPen(QColor(255, 255, 255, 230), 2.0));
+            p.setBrush(QColor(10, 122, 224));
+            p.drawEllipse(c, 4.5, 4.5);
+        }
+    }
     if (pivotShown_ && drag_ == Drag::Orbit) {
         // The point the orbit turns around: a small ring with a dot, drawn over the model.
         const QVector3D ndc = (projMatrix() * viewMatrix()).map(pivot_);
@@ -1578,6 +1603,7 @@ bool Viewport::pickPoint(const QPoint& pos, QVector3D& world, int* part, bool in
     } else {
         drawMeshes(mvp, view);
         if (refDepth) drawRefMeshes(mvp, view, RefPass::All);
+        if (section_) drawSectionCaps(mvp, view);  // the filled cut faces count (probe, orbit pivot, zoom)
     }
     float depth = 1.f;
     glReadPixels(x, y, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);
@@ -1652,6 +1678,7 @@ void Viewport::scaleAbout(const QVector3D& p, float factor) {
 }
 
 void Viewport::mousePressEvent(QMouseEvent* e) {
+    clearProbe();
     emit pressed();
     viewAnim_.stop();  // the user takes over from a view cube turn
     wheelValid_ = false;
