@@ -20,8 +20,10 @@ uniform mat4 uMvp;
 uniform mat3 uNormalMat;
 uniform vec4 uClipPlane = vec4(0.0, 0.0, 0.0, 1.0);  // section view: points with a negative distance are cut away
 out vec3 vNormal;
+out vec3 vWorld;
 void main() {
     vNormal = uNormalMat * aNormal;
+    vWorld = aPos;
     gl_ClipDistance[0] = dot(vec4(aPos, 1.0), uClipPlane);
     gl_Position = uMvp * vec4(aPos, 1.0);
 }
@@ -29,10 +31,13 @@ void main() {
 
 const char* kMeshFrag = R"(#version 330 core
 in vec3 vNormal;
+in vec3 vWorld;
 uniform vec3 uColor;
 uniform float uAlpha = 1.0;
-out vec4 fragColor;
+layout(location=0) out vec4 fragColor;
+layout(location=1) out vec4 fragPos;  // only stored by the pick pass: the exact surface point (probe, orbit pivot, zoom)
 void main() {
+    fragPos = vec4(vWorld, 1.0);
     vec3 n = normalize(vNormal);
     vec3 l1 = normalize(vec3(0.35, 0.45, 1.0));
     vec3 l2 = normalize(vec3(-0.6, -0.2, 0.5));
@@ -1551,6 +1556,7 @@ bool Viewport::pickPoint(const QPoint& pos, QVector3D& world, int* part, bool in
         QOpenGLFramebufferObjectFormat f;
         f.setAttachment(QOpenGLFramebufferObject::CombinedDepthStencil);
         pickFbo_ = std::make_unique<QOpenGLFramebufferObject>(px, f);
+        pickFbo_->addColorAttachment(px, GL_RGBA32F);  // the surface point itself, as numbers
     }
     const int x = std::clamp(int(pos.x() * dpr), 0, px.width() - 1);
     const int y = std::clamp(px.height() - 1 - int(pos.y() * dpr), 0, px.height() - 1);
@@ -1560,6 +1566,10 @@ bool Viewport::pickPoint(const QPoint& pos, QVector3D& world, int* part, bool in
     glViewport(0, 0, px.width(), px.height());
     glEnable(GL_SCISSOR_TEST);
     glScissor(x, y, 1, 1);
+    // The depth pass also stores the surface point (second picture): the depth alone, read at one device pixel, is half a
+    // pixel off the cursor at display scales like 125 %, which on a slanted face gives a point off the surface.
+    const GLenum bufs[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+    glDrawBuffers(part ? 1 : 2, bufs);
     glClearColor(0.f, 0.f, 0.f, 0.f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST);
@@ -1607,13 +1617,21 @@ bool Viewport::pickPoint(const QPoint& pos, QVector3D& world, int* part, bool in
     }
     float depth = 1.f;
     glReadPixels(x, y, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);
+    float surface[4] = {0.f, 0.f, 0.f, 0.f};
+    if (!part) {
+        glReadBuffer(GL_COLOR_ATTACHMENT1);
+        glReadPixels(x, y, 1, 1, GL_RGBA, GL_FLOAT, surface);
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        glDrawBuffers(1, bufs);
+    }
     glDisable(GL_SCISSOR_TEST);
     pickFbo_->release();
     doneCurrent();
 
     if (depth >= 1.f) return false;
     if (part && id > 0) *part = id - 1;
-    world = unproject(pos, depth * 2.f - 1.f);
+    if (surface[3] > 0.5f) world = QVector3D(surface[0], surface[1], surface[2]);
+    else world = unproject(pos, depth * 2.f - 1.f);
     return true;
 }
 

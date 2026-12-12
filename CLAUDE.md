@@ -359,5 +359,10 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
   Esc or opening a file). It uses `pickPoint`, so hidden and see-through parts are skipped and opaque background parts count.
   The depth pass of `pickPoint` also draws the section's filled cut faces, so probe, orbit pivot and wheel zoom hit the cut face
   (checked with the Linux test build: Z = 20.00 on a cut at Z = 20).
+  0.11.1 (user: probing a flat face from a slanted view gave different values): the depth was read at one device pixel but
+  turned back into a point at the cursor's (logical) pixel centre, half a pixel apart at display scales like 125 % / 150 %.
+  Now the mesh shader also writes the surface point itself (`fragPos`, location 1) and `pickPoint`'s depth pass stores it in a
+  second, RGBA32F picture of `pickFbo_` (draw buffers 0+1 only in that pass); the depth is the fallback. Test build: a flat face
+  at Z = 80 read 79.81-79.97 before and exactly 80.00 after at scale 1.25 and 1.5.
 - "Drop a 3D model here" (`hint_`, `MainWindow::updateHint`) only shows on an empty view: not while loading and not while
   background parts are shown.
