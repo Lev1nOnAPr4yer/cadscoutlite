@@ -18,7 +18,10 @@ and OpenCASCADE 8 (reads CAD files and turns surfaces into triangles). Libraries
 switches any more; notes below that still mention Full or the Store describe the history of the code.
 - **CADscoutLite.exe** – minimal frameless window (no Windows title bar: own top bar with "CAD**scout** Lite" at the left,
   the file name in the middle, min/max/close buttons, resize grips; `MainWindow::buildWindowControls`/`TitleLabel`),
-  icon-only toolbar, perspective toggle, view cube in the bottom-left corner (since 0.7.0). The assembly tree, Fit and Edges
+  icon-only toolbar, view cube in the bottom-left corner (since 0.7.0), section view button in the bottom-right corner
+  (0.10.0; the Snapshot, Isometric and Perspective buttons that were there were removed on the user's request: Ctrl+C and the
+  file name menu still make snapshots, the cube gives the standard views, and perspective is Settings > General "View",
+  `view/perspective`, default off = parallel). The assembly tree, Fit and Edges
   buttons are still created by the code but hidden (left from the shared Full/Lite code).
 
 How it works:
@@ -192,7 +195,7 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
   the window size/position is remembered (`window/geometry`, saved in `closeEvent`); the status bar ends with the model size
   "W x D x H" (unit "mm" only for stp/step/igs/iges/brep/3mf/stl). A clicked part shows its own size instead
   (`partSizeText`); files with several print plates show no overall size, because the box around all plates belongs to no part.
-  Also Lite-only: Ctrl+C / camera button in the corner panel copies the view as a picture with a transparent background (no
+  Also Lite-only: Ctrl+C / Snapshot in the file name menu copies the view as a picture with a transparent background (no
   background, plates or highlight; drawn offscreen at 3 times the view size with 4x multisampling and cropped to the model
   plus a small margin, so it is sharp and has no empty border; `Viewport::grabTransparentImage`, `ClipboardImage` writes a PNG by hand because Qt here has no
   PNG support, put on the clipboard as "PNG" + CF_DIBV5 with alpha; programs that read only a plain bitmap show their own
@@ -334,5 +337,18 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
   included, is tinted by it. `drawEdges` skips transparent parts with surfaces. Print plates are drawn before the glass.
   Limit: the inside of a see-through part itself is no longer visible through its front wall. Checked here with a Linux test
   build under Xvfb (boxes), not yet by the user.
+- Section view (0.10.0, user request): scissors button (`sectionBtn_`, Tabler "cut" icon) in the bottom-right corner opens a
+  card above it (`buildSectionCard`): X / Y / Z, Flip, slider + number box (0.1 mm), Step (default 20, `section/step`;
+  axis and flip are remembered too, `section/axis`, `section/flip`; on/off and the position are not). Up/Down keys
+  (`stepSection`): from a position between steps they snap to the next whole step (15 -> 20 up, 0 down), then move by one
+  step. The range is the open model's box along the axis (background parts when nothing is open), widened to whole steps;
+  a new file keeps the plane's position (to compare versions), a new axis starts in the model's middle. Drawing
+  (`Viewport::setSection`): every vertex shader writes `gl_ClipDistance[0]` against `uClipPlane` (set by `setClipUniforms`;
+  (0,0,0,1) = not cut; plates are never cut; picking is cut too); without Flip the side with larger coordinates is removed.
+  Cut faces (`drawSectionCaps`): per colour batch of solid parts and opaque background parts, the stencil counts the
+  part's surfaces behind each pixel (odd = inside) and a big square on the plane is drawn there at 82 % of the colour; the
+  open model's colours come first, so where a model part lies inside an opaque background part the model's colour shows.
+  Needs closed solids. See-through parts are cut but not filled. No outline along the cut. Checked with the Linux test build
+  (boxes); the card itself was not seen (the full app cannot be built here).
 - "Drop a 3D model here" (`hint_`, `MainWindow::updateHint`) only shows on an empty view: not while loading and not while
   background parts are shown.

@@ -25,7 +25,8 @@ public:
     bool browseWithArrows() const;  // Lite only
     bool autoReload() const;  // Lite only
     bool keepCameraWhenBrowsing() const;  // the arrow keys keep the camera angle
-    std::vector<BackgroundPart> backgroundParts() const;  // background parts with their own options, in list order
+    std::vector<BackgroundPart> backgroundParts() const;
+    bool perspective() const;  // perspective instead of parallel view  // background parts with their own options, in list order
     int backgroundOpacity() const;        // percent, 5..100
     bool backgroundVisible() const;
     bool useInches() const;   // Lite only
@@ -80,7 +81,8 @@ private:
     QCheckBox* arrows_ = nullptr;  // Lite: Left/Right arrow keys open the previous/next file
     QCheckBox* reload_ = nullptr;  // Lite: reload the file when it changes on disk
     QCheckBox* keepCamera_ = nullptr;  // the arrow keys keep the camera angle
-    std::vector<BackgroundPart> refParts_;  // background parts (file, own opacity, edges)
+    std::vector<BackgroundPart> refParts_;
+    QCheckBox* perspective_ = nullptr;  // background parts (file, own opacity, edges)
     QVBoxLayout* refRows_ = nullptr;   // their rows
     QSlider* refOpacity_ = nullptr;
     QCheckBox* refVisible_ = nullptr;

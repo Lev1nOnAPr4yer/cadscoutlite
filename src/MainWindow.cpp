@@ -29,6 +29,7 @@
 #include <QResizeEvent>
 #include <QSettings>
 #include <QSignalBlocker>
+#include <QSlider>
 #include <QSplitter>
 #include <QTreeWidget>
 #include <QStyleHints>
@@ -37,6 +38,7 @@
 #include <QToolButton>
 #include <QWindow>
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <mutex>
 #include <stdexcept>
@@ -304,49 +306,30 @@ MainWindow::MainWindow() {
     connect(viewport_, &Viewport::orientationChanged, cube_, &ViewCube::setOrientation);
     viewport_->goHome();
 
-    homePanel_ = new Panel(viewport_);
-    auto* homeRow = new QHBoxLayout(homePanel_);
-    homeRow->setContentsMargins(6, 6, 6, 6);
-    auto* homeBtn = new QToolButton(homePanel_);
-    homeBtn->setIconSize(QSize(20, 20));
-    setBtnIcon(homeBtn, "home");
-    homeBtn->setToolTip(tx("Isometric View"));
-    homeBtn->setCursor(Qt::PointingHandCursor);
-    homeBtn->setFocusPolicy(Qt::NoFocus);
-    homeBtn->setStyleSheet(btnStyle);
-    homeRow->addWidget(homeBtn);
-    connect(homeBtn, &QToolButton::clicked, viewport_, &Viewport::goHome);
     tree_->hide();
     treeBtn_->hide();
     fitBtn->hide();
     edgesBtn->hide();
+    // Parallel view unless perspective is switched on in Settings > General.
+    viewport_->setPerspectiveEnabled(QSettings().value("view/perspective", false).toBool());
 
-    // Perspective toggle (checked = perspective), placed before Home in the corner panel
-    perspBtn_ = new QToolButton(homePanel_);
-    perspBtn_->setCheckable(true);
-    perspBtn_->setChecked(false);  // must match Viewport's default (perspective off)
-    perspBtn_->setIconSize(QSize(20, 20));
-    perspBtn_->setToolTip(tx("Perspective On/Off"));
-    perspBtn_->setCursor(Qt::PointingHandCursor);
-    perspBtn_->setFocusPolicy(Qt::NoFocus);
-    perspBtn_->setStyleSheet(btnStyle);
-    homeRow->setSpacing(4);
-    homeRow->insertWidget(0, perspBtn_);
-    connect(perspBtn_, &QToolButton::toggled, this, [this](bool on) {
-        viewport_->setPerspectiveEnabled(on);
-        refreshIcons();
-    });
-
-    // Copy the view as a picture with a transparent background, first in the corner panel
-    copyBtn_ = new QToolButton(homePanel_);
-    copyBtn_->setIconSize(QSize(20, 20));
-    setBtnIcon(copyBtn_, "camera");
-    copyBtn_->setToolTip(tx("Snapshot"));
-    copyBtn_->setCursor(Qt::PointingHandCursor);
-    copyBtn_->setFocusPolicy(Qt::NoFocus);
-    copyBtn_->setStyleSheet(btnStyle);
-    homeRow->insertWidget(0, copyBtn_);
-    connect(copyBtn_, &QToolButton::clicked, this, &MainWindow::copyImage);
+    // Bottom-right corner: the section view button; its card opens above it.
+    homePanel_ = new Panel(viewport_);
+    auto* homeRow = new QHBoxLayout(homePanel_);
+    homeRow->setContentsMargins(6, 6, 6, 6);
+    sectionBtn_ = new QToolButton(homePanel_);
+    sectionBtn_->setCheckable(true);
+    sectionBtn_->setIconSize(QSize(20, 20));
+    setBtnIcon(sectionBtn_, "cut");
+    sectionBtn_->setToolTip(tx("Section View"));
+    sectionBtn_->setCursor(Qt::PointingHandCursor);
+    sectionBtn_->setFocusPolicy(Qt::NoFocus);
+    sectionBtn_->setStyleSheet(btnStyle);
+    homeRow->addWidget(sectionBtn_);
+    connect(sectionBtn_, &QToolButton::toggled, this, &MainWindow::setSectionOn);
+    buildSectionCard(btnStyle);
+    addShortcut(Qt::Key_Up, [this] { stepSection(+1); });
+    addShortcut(Qt::Key_Down, [this] { stepSection(-1); });
 
     // Right click in the view (without dragging): hide the part under the cursor, show all again.
     connect(viewport_, &Viewport::contextRequested, this, &MainWindow::showPartMenu);
@@ -584,9 +567,6 @@ void MainWindow::refreshIcons() {
     for (auto& [b, name] : iconButtons_) b->setIcon(tablerIcon(name, fg, Qt::white, 20, devicePixelRatioF()));
     if (treeBtn_) treeBtn_->setIcon(tablerIcon(treeBtn_->isChecked() ? "arrow-bar-left" : "arrow-bar-right", fg, fg, 18,
                                                devicePixelRatioF()));
-    if (perspBtn_)
-        perspBtn_->setIcon(tablerIcon(perspBtn_->isChecked() ? "perspective" : "perspective-off", fg, fg, 20,
-                                      devicePixelRatioF()));
     updateWindowControls();
     updateBrand();
     if (infoPanel_) infoPanel_->refresh();  // its colours follow the theme
@@ -643,6 +623,12 @@ void MainWindow::layoutOverlays() {
     const int panelW = infoPanel_ && infoPanel_->isVisible() ? std::clamp(w - 60, 220, 400) : 0;
     homePanel_->move(std::max(10, w - panelW - homePanel_->width() - 10), h - homePanel_->height() - 10);
     homePanel_->raise();
+    if (sectionCard_) {
+        sectionCard_->adjustSize();
+        sectionCard_->move(std::max(10, w - panelW - sectionCard_->width() - 10),
+                           homePanel_->y() - sectionCard_->height() - 8);
+        sectionCard_->raise();
+    }
 
     if (loadCard_) {
         loadCard_->adjustSize();
@@ -855,6 +841,8 @@ void MainWindow::openSettings() {
         WindowsIntegration::apply(dlg.explorerMenu(), dlg.startMenu());
         inches_ = dlg.useInches();
         QSettings().setValue("display/inches", inches_);
+        QSettings().setValue("view/perspective", dlg.perspective());
+        viewport_->setPerspectiveEnabled(dlg.perspective());
         if (model_ && !loading_) {  // the unit of the size in the status bar may have changed
             updateOverallInfo();
             viewport_->selectPart(viewport_->selectedPart());  // a selected part shows its own name and size again
@@ -1238,6 +1226,7 @@ void MainWindow::showBackgrounds() {
             shapes.push_back({it->second, p.ownOpacity ? p.opacity / 100.f : -1.f, p.edges});
     }
     viewport_->setBackgroundModels(shapes);
+    if (sectionBtn_ && sectionBtn_->isChecked() && !model_) updateSectionRange();
     updateHint();
 }
 
@@ -1596,6 +1585,7 @@ void MainWindow::onLoaded(std::shared_ptr<Model> model, const QString& path, con
         if (fi.size() != loadedSize_ || fi.lastModified() != loadedTime_) scheduleReload();
     }
     viewport_->setModel(model, keepView, loadKeepsCamera_);
+    if (sectionBtn_ && sectionBtn_->isChecked()) updateSectionRange();  // the plane stays where it is (compare versions)
     if (viewport_->selectedPart() < 0) setStatus(info_);  // a reload keeps the clicked part and its status text
     infoPanel_->setSections(model->sections, keepView);
     infoTab_->setVisible(infoPanel_->hasContent());
@@ -1621,4 +1611,180 @@ void MainWindow::dragEnterEvent(QDragEnterEvent* e) {
 void MainWindow::dropEvent(QDropEvent* e) {
     const auto urls = e->mimeData()->urls();
     if (!urls.isEmpty() && urls.first().isLocalFile()) openFile(urls.first().toLocalFile());
+}
+
+// ---- Section view ----
+
+void MainWindow::buildSectionCard(const QString& btnStyle) {
+    QSettings st;
+    sectionAxis_ = std::clamp(st.value("section/axis", 2).toInt(), 0, 2);
+    sectionFlip_ = st.value("section/flip", false).toBool();
+    sectionStep_ = std::clamp(st.value("section/step", 20.0).toDouble(), 0.1, 10000.0);
+
+    sectionCard_ = new Panel(viewport_);
+    auto* box = new QVBoxLayout(sectionCard_);
+    box->setContentsMargins(14, 10, 14, 12);
+    box->setSpacing(8);
+
+    auto* top = new QHBoxLayout;
+    top->setSpacing(4);
+    auto* title = new QLabel(tx("Section"), sectionCard_);
+    title->setStyleSheet("QLabel{background:transparent;font-size:13px;font-weight:600;}");
+    top->addWidget(title);
+    top->addSpacing(10);
+    const QString smallStyle = btnStyle + "QToolButton{min-height:30px;padding:0 10px;}";
+    const char* names[3] = {"X", "Y", "Z"};
+    for (int a = 0; a < 3; ++a) {
+        auto* b = new QToolButton(sectionCard_);
+        b->setText(names[a]);
+        b->setCheckable(true);
+        b->setChecked(a == sectionAxis_);
+        b->setToolTip(tx("Cut across the %1 axis").arg(names[a]));
+        b->setCursor(Qt::PointingHandCursor);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setStyleSheet(smallStyle);
+        connect(b, &QToolButton::clicked, this, [this, a] { setSectionAxis(a); });
+        axisBtns_[a] = b;
+        top->addWidget(b);
+    }
+    top->addStretch(1);
+    flipBtn_ = new QToolButton(sectionCard_);
+    flipBtn_->setText(tx("Flip"));
+    flipBtn_->setCheckable(true);
+    flipBtn_->setChecked(sectionFlip_);
+    flipBtn_->setToolTip(tx("Keep the other side of the plane"));
+    flipBtn_->setCursor(Qt::PointingHandCursor);
+    flipBtn_->setFocusPolicy(Qt::NoFocus);
+    flipBtn_->setStyleSheet(smallStyle);
+    connect(flipBtn_, &QToolButton::toggled, this, [this](bool on) {
+        sectionFlip_ = on;
+        QSettings().setValue("section/flip", on);
+        setSectionPos(sectionPos_);
+    });
+    top->addWidget(flipBtn_);
+    box->addLayout(top);
+
+    auto* mid = new QHBoxLayout;
+    mid->setSpacing(10);
+    sectionSlider_ = new QSlider(Qt::Horizontal, sectionCard_);
+    sectionSlider_->setFixedWidth(200);
+    sectionSlider_->setCursor(Qt::PointingHandCursor);
+    sectionSlider_->setFocusPolicy(Qt::NoFocus);  // the arrow keys move the plane by whole steps instead
+    sectionSlider_->setStyleSheet(
+        "QSlider{background:transparent;}"
+        "QSlider::groove:horizontal{height:4px;border-radius:2px;background:palette(mid);}"
+        "QSlider::sub-page:horizontal{height:4px;border-radius:2px;background:palette(highlight);}"
+        "QSlider::handle:horizontal{width:16px;height:16px;margin:-6px 0;border-radius:8px;background:palette(highlight);}");
+    connect(sectionSlider_, &QSlider::valueChanged, this, [this](int v) { setSectionPos(v / 10.0); });
+    sectionPosBox_ = new ModernDoubleSpinBox(sectionCard_);
+    sectionPosBox_->setDecimals(1);
+    sectionPosBox_->setSingleStep(1.0);
+    sectionPosBox_->setKeyboardTracking(false);
+    sectionPosBox_->setMinimumWidth(110);
+    sectionPosBox_->setToolTip(tx("Position of the plane"));
+    connect(sectionPosBox_, &QDoubleSpinBox::valueChanged, this, [this](double v) { setSectionPos(v); });
+    mid->addWidget(sectionSlider_);
+    mid->addWidget(sectionPosBox_);
+    box->addLayout(mid);
+
+    auto* bottom = new QHBoxLayout;
+    bottom->setSpacing(8);
+    auto* stepLabel = new QLabel(tx("Step"), sectionCard_);
+    stepLabel->setStyleSheet("QLabel{background:transparent;}");
+    sectionStepBox_ = new ModernDoubleSpinBox(sectionCard_);
+    sectionStepBox_->setDecimals(1);
+    sectionStepBox_->setRange(0.1, 10000.0);
+    sectionStepBox_->setValue(sectionStep_);
+    sectionStepBox_->setKeyboardTracking(false);
+    sectionStepBox_->setMinimumWidth(90);
+    sectionStepBox_->setToolTip(tx("How far the Up / Down arrow keys move the plane"));
+    connect(sectionStepBox_, &QDoubleSpinBox::valueChanged, this, [this](double v) {
+        sectionStep_ = v;
+        QSettings().setValue("section/step", v);
+        updateSectionRange();
+    });
+    auto* keys = new QLabel(tx("↑ / ↓ keys move the plane by one step"), sectionCard_);
+    keys->setStyleSheet("QLabel{background:transparent;color:palette(placeholder-text);}");
+    bottom->addWidget(stepLabel);
+    bottom->addWidget(sectionStepBox_);
+    bottom->addSpacing(6);
+    bottom->addWidget(keys);
+    bottom->addStretch(1);
+    box->addLayout(bottom);
+    sectionCard_->hide();
+}
+
+void MainWindow::setSectionOn(bool on) {
+    float lo = 0.f, hi = 0.f;
+    if (on && !viewport_->sceneRange(sectionAxis_, lo, hi)) {
+        flashStatus(tx("Open a model first, then switch on the section view."));
+        QSignalBlocker block(sectionBtn_);
+        sectionBtn_->setChecked(false);
+        return;
+    }
+    sectionCard_->setVisible(on);
+    if (on) {
+        updateSectionRange();
+        layoutOverlays();
+    } else {
+        viewport_->setSection(false, sectionAxis_, float(sectionPos_), sectionFlip_);
+    }
+}
+
+void MainWindow::setSectionAxis(int axis) {
+    for (int a = 0; a < 3; ++a) axisBtns_[a]->setChecked(a == axis);
+    if (axis == sectionAxis_) return;
+    sectionAxis_ = axis;
+    QSettings().setValue("section/axis", axis);
+    sectionPlaced_ = false;  // a new axis starts in the middle of the model
+    updateSectionRange();
+}
+
+void MainWindow::updateSectionRange() {
+    float lo = 0.f, hi = 0.f;
+    if (!viewport_->sceneRange(sectionAxis_, lo, hi)) return;
+    const double step = sectionStep_;
+    sectionLo_ = std::floor(lo / step) * step;
+    sectionHi_ = std::ceil(hi / step) * step;
+    if (sectionHi_ - sectionLo_ < step) sectionHi_ = sectionLo_ + step;
+    {
+        QSignalBlocker b1(sectionSlider_), b2(sectionPosBox_);
+        sectionSlider_->setRange(int(std::lround(sectionLo_ * 10.0)), int(std::lround(sectionHi_ * 10.0)));
+        sectionSlider_->setSingleStep(10);
+        sectionSlider_->setPageStep(std::max(1, int(std::lround(step * 10.0))));
+        sectionPosBox_->setRange(sectionLo_, sectionHi_);
+        const QString axis = QString("XYZ").mid(sectionAxis_, 1);
+        sectionPosBox_->setPrefix(axis + " = ");
+        sectionPosBox_->setSuffix(sizeUnit_);
+        sectionStepBox_->setSuffix(sizeUnit_);
+    }
+    if (!sectionPlaced_) {
+        sectionPlaced_ = true;
+        setSectionPos(std::round((lo + hi) * 0.5));  // the middle of the model, in whole millimetres
+    } else {
+        setSectionPos(sectionPos_);
+    }
+}
+
+void MainWindow::setSectionPos(double pos) {
+    sectionPos_ = std::clamp(pos, sectionLo_, sectionHi_);
+    {
+        QSignalBlocker b1(sectionSlider_), b2(sectionPosBox_);
+        sectionSlider_->setValue(int(std::lround(sectionPos_ * 10.0)));
+        sectionPosBox_->setValue(sectionPos_);
+    }
+    if (sectionBtn_->isChecked()) viewport_->setSection(true, sectionAxis_, float(sectionPos_), sectionFlip_);
+}
+
+void MainWindow::stepSection(int dir) {
+    if (!sectionBtn_ || !sectionBtn_->isChecked()) return;
+    // From 15 with a step of 20: up goes to 20, down to 0; from a whole step it moves one step.
+    const double step = sectionStep_;
+    const double k = sectionPos_ / step;
+    const double whole = std::round(k);
+    const bool onStep = std::abs(k - whole) < 1e-6;
+    double target;
+    if (dir > 0) target = (onStep ? whole + 1.0 : std::ceil(k)) * step;
+    else target = (onStep ? whole - 1.0 : std::floor(k)) * step;
+    setSectionPos(target);
 }

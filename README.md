@@ -13,7 +13,11 @@ anywhere and run `CADscoutLite.exe` (no installer; the zip holds every DLL it ne
 ## What CADscout Lite does
 
 - **Look around:** left drag orbits, right drag pans, middle drag or the wheel zooms (changeable in Settings), Ctrl + left
-  drag rotates the view around the screen centre, fit, isometric view, perspective on/off, light and dark theme.
+  drag rotates the view around the screen centre, a view cube for standard views, fit, parallel view (perspective in
+  Settings), light and dark theme.
+- **Section view:** the scissors button in the bottom-right corner cuts the model across X, Y or Z; a slider or the
+  Up/Down arrow keys move the plane (in whole steps, 20 mm by default), Flip keeps the other side, and cut solids show
+  a filled face.
 - **Compare versions:** the Left/Right arrow keys keep the camera angle when they open the next file, and
   **background parts** (a list in Settings > Background Part, or "Add as Background Part" in the file name menu) stay in
   the view whatever file is open, at a shared opacity or one per part, with or without their edge lines; the B key

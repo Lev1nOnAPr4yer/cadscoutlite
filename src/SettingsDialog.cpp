@@ -374,6 +374,11 @@ void SettingsDialog::buildGeneralItems(int cat) {
             "millimetres (STEP, IGES, BREP, STL, 3MF); other files show their numbers as they are."),
             units_);
 
+    perspective_ = new FlatCheckBox(tx("Perspective view (far things look smaller)"));
+    perspective_->setChecked(QSettings().value("view/perspective", false).toBool());
+    addItem(cat, tx("View"), tx("Off: parallel view, where sizes do not change with the distance, as usual in CAD."),
+            perspective_);
+
     explorerMenu_ = new FlatCheckBox(tx("Show \"View with CADscout\" when you right-click a model file in Explorer"));
     explorerMenu_->setChecked(QSettings().value("windows/explorerMenu", true).toBool());
     addItem(cat, tx("Right-click menu"),
@@ -450,6 +455,7 @@ void SettingsDialog::buildShortcutItems(int cat) {
     table->addRow(tx("Previous file in folder"), {"←"}, tx("Model loaded"), tx("Built-in"), false);
     table->addRow(tx("Snapshot"), {"Ctrl", "C"}, tx("Model loaded"), tx("Built-in"), false);
     table->addRow(tx("Reload file"), {"F5"}, tx("Model loaded"), tx("Built-in"), false);
+    table->addRow(tx("Move the section plane by one step"), {"↑ / ↓"}, tx("Section view on"), tx("Built-in"), false);
     table->addRow(tx("Open in new window"), {"Ctrl", "N"}, tx("Anywhere"), tx("Built-in"), false);
     table->addRow(tx("Cancel loading"), {"Esc"}, tx("While a file loads"), tx("Built-in"), false);
     table->addRow(tx("Hide a part, make it transparent"), {tx("Right Button")}, tx("Click on a part"), tx("Built-in"), false);
@@ -863,6 +869,8 @@ bool SettingsDialog::autoReload() const { return reload_ ? reload_->isChecked() 
 bool SettingsDialog::keepCameraWhenBrowsing() const { return keepCamera_ ? keepCamera_->isChecked() : true; }
 
 std::vector<BackgroundPart> SettingsDialog::backgroundParts() const { return refParts_; }
+
+bool SettingsDialog::perspective() const { return perspective_ && perspective_->isChecked(); }
 
 int SettingsDialog::backgroundOpacity() const { return refOpacity_ ? refOpacity_->value() : 40; }
 

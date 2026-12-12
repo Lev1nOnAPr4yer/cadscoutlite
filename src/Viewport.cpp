@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <QWheelEvent>
 #include <algorithm>
+#include <functional>
 #include <limits>
 #include <cmath>
 #include <map>
@@ -17,9 +18,11 @@ layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNormal;
 uniform mat4 uMvp;
 uniform mat3 uNormalMat;
+uniform vec4 uClipPlane = vec4(0.0, 0.0, 0.0, 1.0);  // section view: points with a negative distance are cut away
 out vec3 vNormal;
 void main() {
     vNormal = uNormalMat * aNormal;
+    gl_ClipDistance[0] = dot(vec4(aPos, 1.0), uClipPlane);
     gl_Position = uMvp * vec4(aPos, 1.0);
 }
 )";
@@ -42,7 +45,11 @@ void main() {
 const char* kLineVert = R"(#version 330 core
 layout(location=0) in vec3 aPos;
 uniform mat4 uMvp;
-void main() { gl_Position = uMvp * vec4(aPos, 1.0); }
+uniform vec4 uClipPlane = vec4(0.0, 0.0, 0.0, 1.0);
+void main() {
+    gl_ClipDistance[0] = dot(vec4(aPos, 1.0), uClipPlane);
+    gl_Position = uMvp * vec4(aPos, 1.0);
+}
 )";
 
 const char* kLineFrag = R"(#version 330 core
@@ -57,6 +64,7 @@ out float vT;
 void main() {
     vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
     vT = 1.0 - p.y * 0.5;
+    gl_ClipDistance[0] = 1.0;  // never cut by the section plane
     gl_Position = vec4(p * 2.0 - 1.0, 0.999, 1.0);
 }
 )";
@@ -146,6 +154,8 @@ Viewport::~Viewport() {
     pickFbo_.reset();
     glassDepth_.reset();
     releaseGlassLayers();
+    if (capVao_.isCreated()) capVao_.destroy();
+    if (capVbo_.isCreated()) capVbo_.destroy();
     doneCurrent();
 }
 
@@ -153,6 +163,7 @@ void Viewport::initializeGL() {
     initializeOpenGLFunctions();
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_MULTISAMPLE);
+    glEnable(GL_CLIP_DISTANCE0);  // section view; every shader writes the distance (1 = not cut while it is off)
 
     auto build = [](QOpenGLShaderProgram& prog, const char* vertex, const char* fragment) {
         return prog.addShaderFromSourceCode(QOpenGLShader::Vertex, vertex) &&
@@ -167,10 +178,182 @@ void Viewport::initializeGL() {
         });
     }
     bgVao_.create();
+    capVao_.create();
+    capVao_.bind();
+    capVbo_.create();
+    capVbo_.bind();
+    capVbo_.setUsagePattern(QOpenGLBuffer::DynamicDraw);
+    capVbo_.allocate(4 * 6 * int(sizeof(float)));
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), nullptr);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), reinterpret_cast<void*>(3 * sizeof(float)));
+    capVao_.release();
+    capVbo_.release();
     glassProgOk_ = build(glassProg_, kBgVert, kGlassFrag);  // without it, see-through parts use the simpler way
 
     if (pendingUpload_) uploadModel();
     if (refPendingUpload_) uploadRef();
+}
+
+void Viewport::setSection(bool on, int axis, float position, bool flip) {
+    section_ = on;
+    sectionAxis_ = std::clamp(axis, 0, 2);
+    sectionPos_ = position;
+    sectionFlip_ = flip;
+    update();
+}
+
+bool Viewport::sceneRange(int axis, float& lo, float& hi) const {
+    axis = std::clamp(axis, 0, 2);
+    constexpr float kInf = std::numeric_limits<float>::infinity();
+    lo = kInf;
+    hi = -kInf;
+    if (model_ && !model_->batches.empty()) {
+        lo = model_->boundsMin[size_t(axis)];
+        hi = model_->boundsMax[size_t(axis)];
+    } else if (model_ && !model_->edges.empty()) {
+        lo = model_->boundsMin[size_t(axis)];
+        hi = model_->boundsMax[size_t(axis)];
+    } else {
+        for (const auto& r : refs_) {
+            if (!r->model) continue;
+            lo = std::min(lo, r->model->boundsMin[size_t(axis)]);
+            hi = std::max(hi, r->model->boundsMax[size_t(axis)]);
+        }
+    }
+    return lo <= hi;
+}
+
+QVector4D Viewport::clipPlane() const {
+    // Kept: coordinate <= position (or >= with flip).
+    QVector4D p(0.f, 0.f, 0.f, 0.f);
+    const float s = sectionFlip_ ? 1.f : -1.f;
+    p[sectionAxis_] = s;
+    p[3] = -s * sectionPos_;
+    return p;
+}
+
+void Viewport::setClipUniforms(bool on) {
+    const QVector4D plane = on && section_ ? clipPlane() : QVector4D(0.f, 0.f, 0.f, 1.f);
+    for (QOpenGLShaderProgram* prog : {&meshProg_, &lineProg_}) {
+        prog->bind();
+        prog->setUniformValue("uClipPlane", plane);
+        prog->release();
+    }
+}
+
+// The faces where the section plane cuts solid parts: for each colour, the stencil buffer counts the cut part's surfaces
+// behind every pixel (odd = the plane lies inside the part there), then a big square on the plane is drawn in that
+// colour where the count is odd. Needs closed solids (open surfaces give no or partial faces).
+void Viewport::drawSectionCaps(const QMatrix4x4& mvp, const QMatrix4x4& view) {
+    QVector3D centre;
+    float radius = 1.f;
+    sceneSphere(centre, radius);
+    const int a = sectionAxis_;
+    QVector3D n(0.f, 0.f, 0.f), u(0.f, 0.f, 0.f), v(0.f, 0.f, 0.f);
+    n[a] = 1.f;
+    u[(a + 1) % 3] = 1.f;
+    v[(a + 2) % 3] = 1.f;
+    QVector3D c = centre;
+    c[a] = sectionPos_;
+    const float r = std::max(radius, 1e-3f) * 2.f;
+    const QVector3D q[4] = {c - u * r - v * r, c + u * r - v * r, c - u * r + v * r, c + u * r + v * r};
+    float data[24];
+    for (int i = 0; i < 4; ++i) {
+        for (int k = 0; k < 3; ++k) {
+            data[i * 6 + k] = q[i][k];
+            data[i * 6 + 3 + k] = n[k];
+        }
+    }
+    capVbo_.bind();
+    capVbo_.write(0, data, int(sizeof(data)));
+    capVbo_.release();
+
+    // What to count for one colour: the solid parts (not hidden, not transparent) and the opaque background parts.
+    struct Group {
+        QVector3D color;
+        std::function<void()> draw;
+    };
+    std::vector<Group> groups;
+    if (model_) {
+        if ((hiddenCount_ == 0 && transparentCount_ == 0) || model_->parts.empty()) {
+            for (auto& g : gpu_) {
+                GpuBatch* b = g.get();
+                groups.push_back({b->color, [this, b] {
+                                      b->vao.bind();
+                                      glDrawElements(GL_TRIANGLES, b->indexCount, GL_UNSIGNED_INT, nullptr);
+                                      b->vao.release();
+                                  }});
+            }
+        } else {
+            std::vector<std::vector<const PartRange*>> byBatch(gpu_.size());
+            for (size_t i = 0; i < model_->parts.size(); ++i) {
+                if (i < hidden_.size() && hidden_[i] != 0) continue;
+                for (const PartRange& r : model_->parts[i].ranges)
+                    if (r.batch >= 0 && size_t(r.batch) < gpu_.size()) byBatch[size_t(r.batch)].push_back(&r);
+            }
+            for (size_t bi = 0; bi < gpu_.size(); ++bi) {
+                if (byBatch[bi].empty()) continue;
+                GpuBatch* b = gpu_[bi].get();
+                auto ranges = byBatch[bi];
+                groups.push_back({b->color, [this, b, ranges] {
+                                      b->vao.bind();
+                                      for (const PartRange* r : ranges)
+                                          glDrawElements(GL_TRIANGLES, int(r->count), GL_UNSIGNED_INT,
+                                                         reinterpret_cast<void*>(uintptr_t(r->start) * sizeof(uint32_t)));
+                                      b->vao.release();
+                                  }});
+            }
+        }
+    }
+    if (refShown())
+        for (auto& ref : refs_) {
+            if (refAlpha(*ref) < 0.995f) continue;  // see-through background parts are only cut, not filled
+            for (auto& g : ref->gpu) {
+                GpuBatch* b = g.get();
+                groups.push_back({b->color, [this, b] {
+                                      b->vao.bind();
+                                      glDrawElements(GL_TRIANGLES, b->indexCount, GL_UNSIGNED_INT, nullptr);
+                                      b->vao.release();
+                                  }});
+            }
+        }
+    if (groups.empty()) return;
+
+    meshProg_.bind();
+    meshProg_.setUniformValue("uMvp", mvp);
+    meshProg_.setUniformValue("uNormalMat", view.normalMatrix());
+    meshProg_.setUniformValue("uAlpha", 1.f);
+    glEnable(GL_STENCIL_TEST);
+    for (const Group& g : groups) {
+        // 1. Count (odd / even) the cut surfaces behind each pixel.
+        glStencilMask(0xFF);
+        glClearStencil(0);
+        glClear(GL_STENCIL_BUFFER_BIT);
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_DEPTH_TEST);
+        glStencilFunc(GL_ALWAYS, 0, 0x01);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_INVERT);
+        glStencilMask(0x01);
+        g.draw();
+        // 2. The face on the plane where the count is odd, in front of what is behind it.
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glDepthMask(GL_TRUE);
+        glEnable(GL_DEPTH_TEST);
+        glStencilFunc(GL_EQUAL, 1, 0x01);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+        meshProg_.setUniformValue("uClipPlane", QVector4D(0.f, 0.f, 0.f, 1.f));  // the face lies on the plane itself
+        meshProg_.setUniformValue("uColor", g.color * 0.82f);
+        capVao_.bind();
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        capVao_.release();
+        meshProg_.setUniformValue("uClipPlane", clipPlane());
+    }
+    glStencilMask(0xFF);
+    glDisable(GL_STENCIL_TEST);
+    meshProg_.release();
 }
 
 void Viewport::releaseGlassLayers() {
@@ -890,6 +1073,7 @@ void Viewport::renderScene() {
     if (pendingUpload_) uploadModel();
     if (refPendingUpload_) uploadRef();
     if (platesDirty_) uploadPlates();
+    setClipUniforms(true);  // section view (no effect while it is off)
 
     const QVector3D top = dark_ ? QVector3D(0.17f, 0.19f, 0.23f) : QVector3D(0.96f, 0.97f, 0.99f);
     const QVector3D bottom = dark_ ? QVector3D(0.07f, 0.08f, 0.10f) : QVector3D(0.80f, 0.83f, 0.88f);
@@ -949,6 +1133,7 @@ void Viewport::renderScene() {
         glDepthFunc(GL_LESS);
     }
     glDisable(GL_POLYGON_OFFSET_FILL);
+    if (section_) drawSectionCaps(mvp, view);  // the faces where solid parts are cut
 
     // Drawing lines (a DXF's 2D lines, which have no surfaces) next to 3D faces: they are not outlines of a surface, so they
     // take the contrasting colour like a line-only drawing and stay visible when edges are switched off.
@@ -1017,7 +1202,11 @@ void Viewport::renderScene() {
     }
 
     // The print plates before the see-through parts, so that these tint them like everything else behind them.
-    if (!transparentExport_) drawPlates(mvp);
+    if (!transparentExport_) {
+        setClipUniforms(false);  // the print plates are never cut
+        drawPlates(mvp);
+        setClipUniforms(true);
+    }
 
     // See-through parts (background parts below 100 % and the open model's transparent parts) look like tinted glass:
     // drawn from the farthest to the nearest, each shows only its front skin and the edges on that skin, and tints
@@ -1341,6 +1530,7 @@ bool Viewport::pickPoint(const QPoint& pos, QVector3D& world, int* part, bool in
     const int x = std::clamp(int(pos.x() * dpr), 0, px.width() - 1);
     const int y = std::clamp(px.height() - 1 - int(pos.y() * dpr), 0, px.height() - 1);
 
+    setClipUniforms(true);  // what the section view cut away cannot be clicked
     pickFbo_->bind();
     glViewport(0, 0, px.width(), px.height());
     glEnable(GL_SCISSOR_TEST);

@@ -30,5 +30,6 @@
     <file alias="app-window.svg">icons/app-window.svg</file>
     <file alias="clipboard.svg">icons/clipboard.svg</file>
     <file alias="folder.svg">icons/folder.svg</file>
+    <file alias="cut.svg">icons/cut.svg</file>
   </qresource>
 </RCC>

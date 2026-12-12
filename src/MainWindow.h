@@ -19,6 +19,8 @@ class QIcon;
 class QLabel;
 class QMenu;
 class QPushButton;
+class QSlider;
+class QDoubleSpinBox;
 class QThread;
 class QToolButton;
 class QTreeWidget;
@@ -150,14 +152,32 @@ private:
     std::vector<QWidget*> grips_;
     bool closeHover_ = false;
     bool dragPending_ = false;
-    QToolButton* perspBtn_ = nullptr;
     QToolButton* recentBtn_ = nullptr;  // small arrow next to Open: list of recent files
     bool arrowKeys_ = true;             // Left/Right open the previous/next file (Settings > General)
     QString infoBase_;                  // status text without the size of the whole model
     QString sizeUnit_;                  // " mm" for formats that define the unit, otherwise empty
     bool inches_ = false;               // Settings > General: show sizes in inches (only where the unit is mm)
     bool autoReload_ = true;            // Settings > General: reload when the file changes on disk
-    QToolButton* copyBtn_ = nullptr;
+    // Section view (button in the bottom-right corner, card above it): cut at x, y or z = position.
+    QToolButton* sectionBtn_ = nullptr;
+    QWidget* sectionCard_ = nullptr;
+    QToolButton* axisBtns_[3] = {nullptr, nullptr, nullptr};
+    QToolButton* flipBtn_ = nullptr;
+    QSlider* sectionSlider_ = nullptr;
+    QDoubleSpinBox* sectionPosBox_ = nullptr;
+    QDoubleSpinBox* sectionStepBox_ = nullptr;
+    int sectionAxis_ = 2;
+    bool sectionFlip_ = false;
+    double sectionPos_ = 0.0;
+    double sectionStep_ = 20.0;
+    double sectionLo_ = 0.0, sectionHi_ = 0.0;  // range of the slider (the model's range, widened to whole steps)
+    bool sectionPlaced_ = false;                // the position was set for the current axis (else: middle of the model)
+    void buildSectionCard(const QString& btnStyle);
+    void setSectionOn(bool on);
+    void setSectionAxis(int axis);
+    void updateSectionRange();       // after a new model, other background parts, another axis or step
+    void setSectionPos(double pos);  // clamped to the range; updates the slider, the number box and the view
+    void stepSection(int dir);       // arrow keys: to the next whole step up (+1) or down (-1)
     void showPartMenu(int part, const QPoint& pos);  // right click in the view: hide a part, show all
     QToolButton* nameArrow_ = nullptr;  // arrow next to the file name: the same menu as a right click on the bar
     QWidget* loadCard_ = nullptr;       // "Repairing the parts... 45 %  [bar]  Cancel" while a big file loads

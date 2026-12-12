@@ -12,6 +12,7 @@
 #include <QQuaternion>
 #include <QVector2D>
 #include <QVector3D>
+#include <QVector4D>
 #include <QVariantAnimation>
 #include "Controls.h"
 #include "PlateSettings.h"
@@ -65,6 +66,12 @@ public:
     int transparentCount() const { return transparentCount_; }
     int selectedPart() const { return selected_; }
     bool partTransparent(int part) const { return part >= 0 && size_t(part) < hidden_.size() && hidden_[size_t(part)] == 2; }
+    // Section view: everything on one side of a plane x, y or z = position (axis 0, 1, 2) is cut away; solid parts show a
+    // filled face where they are cut. Without flip the side with the larger coordinates is removed.
+    void setSection(bool on, int axis, float position, bool flip);
+    bool sectionOn() const { return section_; }
+    // The range of the open model (or of the background parts when no model is open) along an axis; false when empty.
+    bool sceneRange(int axis, float& lo, float& hi) const;
 
 public slots:
     void fitToView();
@@ -170,6 +177,15 @@ private:
     bool pendingUpload_ = false;
     bool showEdges_ = true;
     bool perspective_ = false;
+    bool section_ = false;
+    int sectionAxis_ = 2;
+    float sectionPos_ = 0.f;
+    bool sectionFlip_ = false;
+    QVector4D clipPlane() const;          // the kept side has dot(plane, (x, y, z, 1)) >= 0
+    void setClipUniforms(bool on);        // cut (section) on or off for the mesh and line shaders
+    void drawSectionCaps(const QMatrix4x4& mvp, const QMatrix4x4& view);
+    QOpenGLVertexArrayObject capVao_;
+    QOpenGLBuffer capVbo_{QOpenGLBuffer::VertexBuffer};
     bool dark_ = false;
     bool transparentExport_ = false;  // paintGL draws for grabTransparentImage
     int exportEdgeWidth_ = 1;         // grabTransparentImage: edge thickness in pixels of the bigger picture
