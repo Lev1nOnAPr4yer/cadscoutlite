@@ -23,6 +23,11 @@ switches any more; notes below that still mention Full or the Store describe the
   file name menu still make snapshots, the cube gives the standard views, and perspective is Settings > General "View",
   `view/perspective`, default off = parallel). The assembly tree, Fit and Edges
   buttons are still created by the code but hidden (left from the shared Full/Lite code).
+  Windows snapping (0.11.2, user: dragging to the top edge did not maximize): Qt gives a frameless window only `WS_POPUP`, and
+  Windows snaps only resizable windows, so `WindowsIntegration::allowSnapping` adds `WS_THICKFRAME | WS_MAXIMIZEBOX |
+  WS_MINIMIZEBOX | WS_SYSMENU` (called from `MainWindow::event` on WinIdChange/Show). Qt answers WM_NCCALCSIZE with 0 for
+  frameless windows (no visible frame) and keeps their frame margins at 0 while the window and client sizes are equal, and
+  limits a frameless maximize to the work area (checked in the Qt source, not yet on the user's PC).
 
 How it works:
 - `main.cpp` – sets up OpenGL 3.3, reads command-line options: a file path, `--screenshot <file>`, `--tree`,

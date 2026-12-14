@@ -22,4 +22,8 @@ void apply(bool explorerMenu, bool startMenu);
 bool uninstall();
 QString programFolder();  // folder of the running exe (native separators)
 
+// The frameless main window has no Windows frame, so Windows did not snap it (drag to the top edge = maximize, to the
+// left/right edge = half screen, Win+arrow keys). Adds the "resizable" frame style; Qt keeps the frame itself invisible.
+void allowSnapping(quintptr windowHandle);
+
 }  // namespace WindowsIntegration

@@ -789,7 +789,12 @@ void MainWindow::resizeEvent(QResizeEvent* e) {
 bool MainWindow::event(QEvent* e) {
     // Moved to (or opened on) a monitor with another display scale: draw the icons again at the new sharpness.
     if (e->type() == QEvent::DevicePixelRatioChange) refreshIcons();
-    return QMainWindow::event(e);
+    const bool result = QMainWindow::event(e);
+    // Windows' own snapping (drag to the top edge to maximize, to a side for half the screen); set again whenever the native
+    // window is (re)created or shown, because Qt rebuilds the style on some changes.
+    if ((e->type() == QEvent::WinIdChange || e->type() == QEvent::Show) && testAttribute(Qt::WA_WState_Created))
+        WindowsIntegration::allowSnapping(quintptr(winId()));
+    return result;
 }
 
 void MainWindow::changeEvent(QEvent* e) {

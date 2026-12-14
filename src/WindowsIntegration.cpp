@@ -337,4 +337,16 @@ bool uninstall() {
     return true;
 }
 
+void allowSnapping(quintptr windowHandle) {
+    HWND hwnd = reinterpret_cast<HWND>(windowHandle);
+    if (!hwnd) return;
+    const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    const LONG_PTR wanted = style | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_SYSMENU;
+    if (wanted == style) return;
+    SetWindowLongPtrW(hwnd, GWL_STYLE, wanted);
+    // Let Windows ask for the frame size again (Qt answers "none" for a frameless window).
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+}
+
 }  // namespace WindowsIntegration
