@@ -281,7 +281,7 @@ SettingsDialog::SettingsDialog(const Controls& initial, int meshQuality, const P
 #ifndef CADSCOUT_VERSION
 #define CADSCOUT_VERSION "dev"
 #endif
-    auto* version = new QLabel(QString("CADscout Lite %1").arg(CADSCOUT_VERSION));
+    auto* version = new QLabel(QString("CADscout %1").arg(CADSCOUT_VERSION));
     version->setStyleSheet("QLabel{color:palette(placeholder-text);}");
     auto* footer = new QHBoxLayout;
     footer->addWidget(version);
@@ -349,7 +349,7 @@ void SettingsDialog::addWide(int category, const QString& description, QWidget* 
 void SettingsDialog::buildGeneralItems(int cat) {
     arrows_ = new FlatCheckBox(tx("Left / Right arrow keys open the previous / next model in the same folder"));
     arrows_->setChecked(QSettings().value("browse/arrowKeys", true).toBool());
-    addItem(cat, tx("Browse files"), tx("Turn this off if you do not want the arrow keys to change the model."), arrows_);
+    addItem(cat, tx("Browse files"), tx("When enabled, CADscout can prepare the next local STEP file in memory for faster browsing."), arrows_);
 
     keepCamera_ = new FlatCheckBox(tx("Keep the camera angle when the arrow keys open another file"));
     keepCamera_->setChecked(QSettings().value("browse/keepCamera", true).toBool());
@@ -386,17 +386,17 @@ void SettingsDialog::buildGeneralItems(int cat) {
                "CADscout that ran last, so after moving the program folder, start it once from its new place."),
             explorerMenu_);
 
-    startMenu_ = new FlatCheckBox(tx("Show CADscout Lite in the Start menu and in Windows search"));
+    startMenu_ = new FlatCheckBox(tx("Show CADscout in the Start menu and in Windows search"));
     startMenu_->setChecked(QSettings().value("windows/startMenu", true).toBool());
     addItem(cat, tx("Start menu"),
-            tx("Adds a \"CADscout Lite\" shortcut to your Start menu, so typing \"CADscout\" in Windows search finds it like "
+            tx("Adds a \"CADscout\" shortcut to your Start menu, so typing \"CADscout\" in Windows search finds it like "
                "any installed app."),
             startMenu_);
 
     auto* uninstall = new QPushButton(tx("Uninstall CADscout..."));
     connect(uninstall, &QPushButton::clicked, this, [this] {
         QMessageBox box(QMessageBox::Warning, tx("Uninstall CADscout"),
-                        tx("This removes CADscout Lite from this PC:\n\n"
+                        tx("This removes CADscout from this PC:\n\n"
                            "- the program folder %1\n"
                            "- its settings, background part list and cache\n"
                            "- the right-click entry, the Start menu shortcut and the \"Open with\" entries\n\n"
@@ -411,7 +411,7 @@ void SettingsDialog::buildGeneralItems(int cat) {
         reject();  // nothing else from this window is saved
     });
     addItem(cat, tx("Uninstall"),
-            tx("Removes CADscout Lite and everything it saved on this PC."), uninstall);
+            tx("Removes CADscout and everything it saved on this PC."), uninstall);
 }
 
 void SettingsDialog::buildControlsItems(int cat) {
@@ -546,7 +546,7 @@ void SettingsDialog::buildCacheItems(int cat) {
     const double times[] = {1, 2, 3, 5, 10, 20, 30};
     for (double t : times) cacheMin_->addItem(t == 1 ? tx("1 second") : plural(qlonglong(t), "1 second", "%1 seconds"), t);
     const double minNow = ModelCache::minLoadSeconds();
-    int minIndex = 2;
+    int minIndex = 0;
     for (int i = 0; i < 7; ++i)
         if (times[i] <= minNow) minIndex = i;
     cacheMin_->setCurrentIndex(minIndex);

@@ -55,7 +55,7 @@ struct Scene {
 Scene read3mf(const std::string& utf8Path);
 Scene readDxf(const std::string& utf8Path);
 
-// Zip archives that hold model files (Lite opens them). Names inside the archive use '/'.
+// Zip archives that hold model files. Names inside the archive use '/'.
 // The entries whose extension (lower case, no dot) is in `extensions`, in archive order.
 std::vector<std::string> zipModelEntries(const std::string& zipPath, const std::vector<std::string>& extensions);
 // Writes `entry` into `destDir` and returns the path of the written file. For OBJ/glTF/VRML the other files in the same

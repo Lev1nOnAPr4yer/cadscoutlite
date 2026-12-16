@@ -28,6 +28,7 @@
 #include <QVBoxLayout>
 #include <QResizeEvent>
 #include <QSettings>
+#include <QSemaphore>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSplitter>
@@ -173,13 +174,16 @@ private:
 
 MainWindow::MainWindow() {
     setWindowFlag(Qt::FramelessWindowHint);
-    setWindowTitle("CADscout Lite");
+    setWindowTitle("CADscout");
     resize(1100, 750);
     restoreGeometry(QSettings().value("window/geometry").toByteArray());
     arrowKeys_ = QSettings().value("browse/arrowKeys", true).toBool();
     autoReload_ = QSettings().value("browse/autoReload", true).toBool();
     keepCameraBrowse_ = QSettings().value("browse/keepCamera", true).toBool();
     inches_ = QSettings().value("display/inches", false).toBool();
+    browseTimer_.setSingleShot(true);
+    browseTimer_.setInterval(200);
+    connect(&browseTimer_, &QTimer::timeout, this, &MainWindow::prepareNeighbour);
     reloadTimer_.setSingleShot(true);
     reloadTimer_.setInterval(800);
     connect(&reloadTimer_, &QTimer::timeout, this, &MainWindow::checkReload);
@@ -502,7 +506,7 @@ MainWindow::MainWindow() {
     row->insertWidget(0, brandLabel_);
     row->setAlignment(brandLabel_, Qt::AlignVCenter);
     updateBrand();
-    // The name of the open file sits in the middle of the bar; in Lite a small arrow next to it opens the same menu as a right click.
+    // The name of the open file sits in the middle of the bar; a small arrow next to it opens the same menu as a right click.
     nameBox_ = new QWidget(toolbar_);
     nameBox_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     auto* nameRow = new QHBoxLayout(nameBox_);
@@ -566,14 +570,21 @@ MainWindow::MainWindow() {
     });
 }
 
-MainWindow::~MainWindow() {
-    // Pending onLoaded() events are discarded when this QObject is destroyed. A load still running is cancelled first, so
-    // closing the window does not leave the program running in the background until the file is read.
+MainWindow::~MainWindow() { stopLoaders(); }
+
+void MainWindow::startLoader(QThread* thread, bool speculative) {
+    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    loaders_.erase(std::remove_if(loaders_.begin(), loaders_.end(), [](const auto& t) { return !t; }), loaders_.end());
+    loaders_.push_back(thread);
+    thread->start(speculative ? QThread::LowPriority : QThread::InheritPriority);
+}
+
+void MainWindow::stopLoaders() {
+    cancelNeighbour();
     if (progress_) progress_->cancel = true;
     for (auto& [path, job] : refJobs_) job.progress->cancel = true;
-    if (loader_) loader_->wait();
-    for (const QPointer<QThread>& t : refLoaders_)
-        if (t) t->wait();
+    for (const auto& thread : loaders_)
+        if (thread) thread->wait();
 }
 
 void MainWindow::setBtnIcon(QToolButton* b, const QString& name) {
@@ -597,7 +608,6 @@ void MainWindow::updateBrand() {
     if (!brandLabel_) return;
     const QString blue = dark_ ? "#2f9bff" : "#0a7ae0";
     QString html = QString("CAD<span style=\"color:%1\">scout</span>").arg(blue);
-    html += QString(" <span style=\"font-weight:400;color:%1\">Lite</span>").arg(dark_ ? "#b8b8b8" : "#666666");
     brandLabel_->setText(html);
 }
 
@@ -817,7 +827,7 @@ void MainWindow::openDialog() {
 QString MainWindow::askForModel() {
     QSettings s;
     const QString dir = s.value("lastDir").toString();
-    const QString zipPattern = " *.zip";  // Lite opens models inside zip files
+    const QString zipPattern = " *.zip";
     const QString zipFilter = tx("ZIP Files") + " (*.zip);;";
     const QString title = tx("Open 3D Model"), models = tx("3D Models"), all = tx("All Files");
     const QString path = QFileDialog::getOpenFileName(
@@ -835,6 +845,8 @@ void MainWindow::openAbout() {
 }
 
 void MainWindow::openSettings() {
+    cancelNeighbour();
+    back_.reset();
     SettingsDialog dlg(viewport_->controls(), QSettings().value("mesh/quality", 1).toInt(), viewport_->plateSettings(),
                        this);
     const int result = dlg.exec();
@@ -882,17 +894,13 @@ void MainWindow::openSettings() {
 void MainWindow::uninstall() {
     // Stop every load first, so nothing writes into the cache while it is deleted.
     uninstalling_ = true;
-    if (progress_) progress_->cancel = true;
-    for (auto& [path, job] : refJobs_) job.progress->cancel = true;
     QApplication::setOverrideCursor(Qt::BusyCursor);
-    if (loader_) loader_->wait();
-    for (const QPointer<QThread>& t : refLoaders_)
-        if (t) t->wait();
+    stopLoaders();
     const bool filesScheduled = WindowsIntegration::uninstall();
     QApplication::restoreOverrideCursor();
     QMessageBox::information(
         this, tx("Uninstall CADscout"),
-        filesScheduled ? tx("CADscout Lite was removed. Its program folder is deleted a moment after it closes.")
+        filesScheduled ? tx("CADscout was removed. Its program folder is deleted a moment after it closes.")
                        : tx("CADscout's settings, cache and Windows entries were removed. This copy has no list of its "
                             "files, so please delete the program folder yourself:\n%1").arg(WindowsIntegration::programFolder()));
     QApplication::quit();
@@ -1124,9 +1132,7 @@ void MainWindow::cancelLoad() {
     updateLoadCard();
 }
 
-void MainWindow::browseFolder(int step) {
-    const QString from = browseFrom_.isEmpty() ? currentFile_ : browseFrom_;  // after a failed open: the failed file
-    if (loading_ || from.isEmpty() || !arrowKeys_) return;
+static QString neighbourPath(const QString& from, int step) {
     const QFileInfo current(from);
     QStringList filters;
     for (const QString& e : modelExtensions()) filters << "*." + e;
@@ -1135,13 +1141,13 @@ void MainWindow::browseFolder(int step) {
     collator.setNumericMode(true);
     collator.setCaseSensitivity(Qt::CaseInsensitive);
     std::sort(names.begin(), names.end(), collator);
-    if (names.isEmpty()) return;
+    if (names.isEmpty()) return {};
     const int count = int(names.size());
     int target = -1;
     for (int i = 0; i < count; ++i)
         if (names[i].compare(current.fileName(), Qt::CaseInsensitive) == 0) target = i;
     if (target >= 0) {
-        if (count < 2) return;
+        if (count < 2) return {};
         target = (target + step + count) % count;
     } else {
         // The open file is not in the list (renamed, deleted or an unlisted type): continue from where its name would
@@ -1150,8 +1156,73 @@ void MainWindow::browseFolder(int step) {
         while (after < count && collator.compare(names[after], current.fileName()) < 0) ++after;
         target = step > 0 ? after % count : (after - 1 + count) % count;
     }
-    keepCameraNext_ = keepCameraBrowse_;  // compare versions of a part from the same angle
-    openFile(current.dir().filePath(names[target]));
+    return current.dir().filePath(names[target]);
+}
+
+void MainWindow::browseFolder(int step) {
+    const QString from = browseFrom_.isEmpty() ? currentFile_ : browseFrom_;
+    if (loading_ || from.isEmpty() || !arrowKeys_) return;
+    const QString path = neighbourPath(from, step);
+    if (!path.isEmpty()) openFile(path, step);
+}
+
+// Only keep one prediction and the last STEP model. Neither is used for an explicit reload.
+// The worker publishes the result once. Only a foreground loader (never the UI) waits for it.
+struct MainWindow::BrowseModel {
+    QString path;
+    qint64 size;
+    QDateTime modified;
+    MeshQuality quality;
+    std::shared_ptr<LoadProgress> progress = std::make_shared<LoadProgress>();
+    std::shared_ptr<Model> model;
+    bool fresh = false;
+    QSemaphore ready;
+
+    BrowseModel(QString file, qint64 bytes, QDateTime time, MeshQuality q)
+        : path(std::move(file)), size(bytes), modified(time), quality(q) {}
+
+    bool matches(const QString& file, qint64 bytes, const QDateTime& time, MeshQuality q) const {
+        return path == file && size == bytes && modified == time && quality == q;
+    }
+};
+
+static bool smallStep(const QString& path, qint64 bytes) {
+    const QString ext = QFileInfo(path).suffix().toLower();
+    return (ext == "stp" || ext == "step") && bytes > 0 && bytes <= 64 * 1024 * 1024;
+}
+
+void MainWindow::cancelNeighbour() {
+    browseTimer_.stop();
+    if (ahead_) ahead_->progress->cancel = true;
+    ahead_.reset();
+}
+
+void MainWindow::prepareNeighbour() {
+    if (loading_ || uninstalling_ || !arrowKeys_ || !refJobs_.empty() || !screenshotPath_.isEmpty() ||
+        !smallStep(currentFile_, loadedSize_) || !WindowsIntegration::localFile(currentFile_)) return;
+    const QString path = neighbourPath(currentFile_, browseStep_ ? browseStep_ : 1);
+    if (path.isEmpty() || !WindowsIntegration::localFile(path)) return;
+    const QFileInfo info(path);
+    if (!smallStep(path, info.size()) || (back_ && back_->matches(path, info.size(), info.lastModified(), shownQuality_))) return;
+
+    const bool cache = ModelCache::enabled();
+    auto job = std::make_shared<BrowseModel>(path, info.size(), info.lastModified(), shownQuality_);
+    ahead_ = job;
+    startLoader(QThread::create([job, cache] {
+        try {
+            if (cache) job->model = ModelCache::load(job->path, int(job->quality));
+            if (!job->model && !job->progress->cancel) {
+                const auto lock = lockReading(*job->progress);
+                if (!job->progress->cancel) {
+                    job->model = loadModelFile(job->path.toUtf8().toStdString(), job->quality, job->progress.get());
+                    job->fresh = true;
+                }
+            }
+        } catch (...) {
+            // A failed prediction is silent. Opening the file normally will report any errors.
+        }
+        job->ready.release();
+    }), true);
 }
 
 void MainWindow::loadBackgrounds() {
@@ -1212,11 +1283,7 @@ void MainWindow::startBackgroundLoad(const QString& path, int quality) {
             }
         }
     });
-    connect(t, &QThread::finished, t, &QObject::deleteLater);
-    refLoaders_.erase(std::remove_if(refLoaders_.begin(), refLoaders_.end(), [](const QPointer<QThread>& p) { return !p; }),
-                      refLoaders_.end());
-    refLoaders_.push_back(t);
-    t->start();
+    startLoader(t);
 }
 
 void MainWindow::onBackgroundLoaded(std::shared_ptr<Model> model, const QString& path, const QString& error, int id) {
@@ -1233,6 +1300,7 @@ void MainWindow::onBackgroundLoaded(std::shared_ptr<Model> model, const QString&
         if (!viewport_->hasModel()) viewport_->fitToView();  // nothing else open: show the background parts
     }
     if (!refJobs_.empty()) return;
+    if (!loading_ && model_ && !ahead_) browseTimer_.start();
     ModelCache::keepBackgrounds(backgroundPartPaths(), refQuality_);
     if (!model || loading_) return;
     const int count = int(refModels_.size());
@@ -1430,9 +1498,7 @@ QString MainWindow::shownName(const QString& path) const {
     return QFileInfo(path).fileName();
 }
 
-void MainWindow::openFile(const QString& path) {
-    const bool keepCamera = keepCameraNext_;  // opened with the arrow keys
-    keepCameraNext_ = false;
+void MainWindow::openFile(const QString& path, int browseStep) {
     if (loading_) {  // one file at a time: say so instead of ignoring the request
         setStatus(tx("Still loading %1 - please wait until it has finished.").arg(QFileInfo(currentFile_).fileName()));
         return;
@@ -1467,7 +1533,8 @@ void MainWindow::openFile(const QString& path) {
         startTime_ = fi.lastModified();
     }
     loading_ = true;
-    loadKeepsCamera_ = keepCamera;
+    browseStep_ = browseStep;
+    loadKeepsCamera_ = browseStep != 0 && keepCameraBrowse_;
     browseFrom_.clear();  // set again only if this file fails
     if (popup_) popup_->hide();
     viewport_->clearProbe();
@@ -1488,16 +1555,25 @@ void MainWindow::openFile(const QString& path) {
     const double cacheMinSeconds = ModelCache::minLoadSeconds();
     const bool keepView = keepViewNext_;  // a reload keeps the camera
     keepViewNext_ = false;
-    progress_ = std::make_shared<LoadProgress>();
+    loadingQuality_ = quality;
+    std::shared_ptr<BrowseModel> prepared;
+    if (browseStep && back_ && back_->matches(path, startSize_, startTime_, quality))
+        prepared = std::move(back_);
+    else if (browseStep && ahead_ && ahead_->matches(path, startSize_, startTime_, quality))
+        prepared = std::move(ahead_);
+    cancelNeighbour();
+    back_.reset();
+    progress_ = prepared ? prepared->progress : std::make_shared<LoadProgress>();
     const std::shared_ptr<LoadProgress> progress = progress_;
     loadClock_.restart();
     cancelBtn_->setEnabled(true);
     progressTimer_.start();
     const QString zipEntry = entry;
     QThread* t = QThread::create([this, utf8, path, zipEntry, quality, useCache, cacheLimit, cacheMinSeconds, keepView,
-                                  progress] {
+                                  progress, prepared, size = startSize_, modified = startTime_] {
         std::shared_ptr<Model> model;
         QString error;
+        bool fromMemory = false;
         bool fresh = false;  // read from the file, so it may be worth remembering
         QString source = path;  // the model file itself (for a zip: the unpacked copy)
         int skipped = 0;        // zip side files (textures, materials) that could not be unpacked
@@ -1508,7 +1584,14 @@ void MainWindow::openFile(const QString& path) {
                 source = unpackZipModel(path, zipEntry, &skipped);
                 sourceUtf8 = source.toUtf8().toStdString();
             }
-            if (useCache) model = ModelCache::load(source, int(quality));  // CADscout's own file: no waiting
+            if (prepared) {
+                prepared->ready.acquire();
+                if (progress->cancel) throw LoadCancelled();
+                model = prepared->model;
+                fromMemory = bool(model);
+                fresh = prepared->fresh;
+            }
+            if (!model && useCache) model = ModelCache::load(source, int(quality));  // CADscout's own file: no waiting
             if (!model) {
                 const auto lock = lockReading(*progress);  // waits while a background part file is read
                 model = loadModelFile(sourceUtf8, quality, progress.get());
@@ -1522,23 +1605,25 @@ void MainWindow::openFile(const QString& path) {
             error = tx("Unknown error while reading the file.");
         }
         QMetaObject::invokeMethod(
-            this, [this, model, path, error, keepView, source, skipped] { onLoaded(model, path, error, keepView, source, skipped); },
+            this, [this, model, path, error, keepView, source, skipped, fromMemory] {
+                onLoaded(model, path, error, keepView, source, skipped, fromMemory);
+            },
             Qt::QueuedConnection);
         // Saved after the model is on its way to the window, so it does not delay it. Both only read the model.
         if (useCache && fresh && model) {
             try {
-                ModelCache::store(source, int(quality), *model, cacheLimit, cacheMinSeconds);
+                const QFileInfo now(path);
+                if (now.size() == size && now.lastModified() == modified)
+                    ModelCache::store(source, int(quality), *model, cacheLimit, cacheMinSeconds);
             } catch (...) {
             }
         }
     });
-    connect(t, &QThread::finished, t, &QObject::deleteLater);
-    loader_ = t;
-    t->start();
+    startLoader(t);
 }
 
 void MainWindow::onLoaded(std::shared_ptr<Model> model, const QString& path, const QString& error, bool keepView,
-                          const QString& source, int skipped) {
+                          const QString& source, int skipped, bool fromMemory) {
     if (uninstalling_) return;  // results that arrive while the uninstall message is open
     Q_UNUSED(source);
     Q_UNUSED(skipped);
@@ -1576,15 +1661,22 @@ void MainWindow::onLoaded(std::shared_ptr<Model> model, const QString& path, con
         QMessageBox::warning(this, "CADscout", error);
         return;
     }
+    if (browseStep_ && model_ && smallStep(previousFile_, loadedSize_)) {
+        back_ = std::make_shared<BrowseModel>(previousFile_, loadedSize_, loadedTime_, shownQuality_);
+        back_->model = model_;
+        back_->ready.release();
+    }
+    shownQuality_ = loadingQuality_;
     model_ = model;
+    browseTimer_.start();
     browseFrom_.clear();
     titleLabel_->setText(shownName(path));
     titleLabel_->update();
     nameArrow_->show();
-    setWindowTitle(shownName(path) + " - CADscout Lite");
+    setWindowTitle(shownName(path) + " - CADscout");
     // Status bar text: CAD files show loading time, faces, triangles; Bambu/Orca projects show loading time,
     // printer, nozzle size and number of filaments (Model::extraInfo).
-    const QString loadTime =
+    const QString loadTime = fromMemory ? tx("Loaded in %1 s (from memory)").arg(loadClock_.elapsed() / 1000., 0, 'f', 2) :
         (model->fromCache ? tx("Loaded in %1 s (from cache)") : tx("Loaded in %1 s")).arg(model->loadSeconds, 0, 'f', 2);
     if (!model->extraInfo.empty())
         info_ = loadTime + "  ·  " + QString::fromStdString(model->extraInfo);

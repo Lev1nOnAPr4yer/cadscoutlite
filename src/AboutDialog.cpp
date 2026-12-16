@@ -7,7 +7,6 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
-#include "SupportButtons.h"
 #include "Translate.h"
 
 #ifndef CADSCOUT_VERSION
@@ -22,7 +21,7 @@ QString readResource(const char* path) {
 }  // namespace
 
 AboutDialog::AboutDialog(QWidget* parent) : QDialog(parent) {
-    const QString appName = "CADscout Lite";
+    const QString appName = "CADscout";
     setWindowTitle(tx("About CADscout"));
     resize(700, 580);
     setStyleSheet(
@@ -49,7 +48,7 @@ AboutDialog::AboutDialog(QWidget* parent) : QDialog(parent) {
     license->setWordWrap(true);
     root->addWidget(license);
 
-    // Opens the review window of the CADscout Lite page in the Microsoft Store (Store ID 9NM96BXSNB6V).
+    // Opens the review window of the CADscout page in the Microsoft Store (Store ID 9NM96BXSNB6V).
     const QString linkColor = palette().color(QPalette::Window).lightness() < 128 ? "#2f9bff" : "#0a7ae0";
     auto* early = new QLabel(
         tx("<b>Early version.</b> CADscout has not been tested with many files yet. If a file does not open correctly, "
@@ -60,12 +59,6 @@ AboutDialog::AboutDialog(QWidget* parent) : QDialog(parent) {
     early->setWordWrap(true);
     root->addSpacing(4);
     root->addWidget(early);
-
-    auto* support = new QLabel(tx("Support CADscout (it is free; nothing is unlocked in return):"));
-    support->setWordWrap(true);
-    root->addSpacing(4);
-    root->addWidget(support);
-    root->addWidget(new SupportButtons);
 
     auto* credits = new QLabel(
         tx("CADscout is built with Qt (LGPL v3), Open CASCADE Technology (LGPL 2.1 with exception) and other "

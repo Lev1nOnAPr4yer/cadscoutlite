@@ -51,19 +51,15 @@ set(CADSCOUT_SOURCES
   src/SettingsDialog.h
   src/AboutDialog.cpp
   src/AboutDialog.h
-  src/Support.h
-  src/SupportButtons.cpp
-  src/SupportButtons.h
   src/Icons.h
   resources/icons.qrc
   resources/legal.qrc
-  resources/logo.qrc
 )
 
-add_executable(CADscoutLite WIN32 ${CADSCOUT_SOURCES} resources/app-lite.rc)
-target_include_directories(CADscoutLite PRIVATE src)
-target_compile_definitions(CADscoutLite PRIVATE CADSCOUT_VERSION="${CADSCOUT_VERSION}")
-target_link_libraries(CADscoutLite PRIVATE
+add_executable(CADscout WIN32 ${CADSCOUT_SOURCES} resources/app.rc)
+target_include_directories(CADscout PRIVATE src)
+target_compile_definitions(CADscout PRIVATE CADSCOUT_VERSION="${CADSCOUT_VERSION}")
+target_link_libraries(CADscout PRIVATE
   Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets Qt6::Svg
   TKernel TKMath TKG3d TKGeomBase TKBRep TKTopAlgo TKMesh
   TKXSBase TKXCAF TKLCAF TKCAF TKCDF TKDE TKDESTEP TKShHealing
@@ -72,7 +68,7 @@ target_link_libraries(CADscoutLite PRIVATE
   advapi32 shell32 ole32 uuid
 )
 if(MSVC)
-  target_compile_options(CADscoutLite PRIVATE /utf-8 /MP)
+  target_compile_options(CADscout PRIVATE /utf-8 /MP)
 endif()
 
 # Qt platform plugin must sit next to the exe in platforms/.
@@ -80,19 +76,19 @@ find_file(QWINDOWS_PLUGIN qwindows.dll
   PATHS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/Qt6/plugins/platforms"
   NO_DEFAULT_PATH)
 if(QWINDOWS_PLUGIN)
-  add_custom_command(TARGET CADscoutLite POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:CADscoutLite>/platforms"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${QWINDOWS_PLUGIN}" "$<TARGET_FILE_DIR:CADscoutLite>/platforms/")
-  install(FILES "${QWINDOWS_PLUGIN}" DESTINATION platforms COMPONENT Lite)
+  add_custom_command(TARGET CADscout POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:CADscout>/platforms"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${QWINDOWS_PLUGIN}" "$<TARGET_FILE_DIR:CADscout>/platforms/")
+  install(FILES "${QWINDOWS_PLUGIN}" DESTINATION platforms COMPONENT CADscout)
 else()
   message(WARNING "qwindows.dll not found: the installed program will not start without platforms/qwindows.dll")
 endif()
 
-install(TARGETS CADscoutLite
-  RUNTIME_DEPENDENCY_SET CADscoutLiteRuntime
-  RUNTIME DESTINATION . COMPONENT Lite
+install(TARGETS CADscout
+  RUNTIME_DEPENDENCY_SET CADscoutRuntime
+  RUNTIME DESTINATION . COMPONENT CADscout
 )
-install(RUNTIME_DEPENDENCY_SET CADscoutLiteRuntime
+install(RUNTIME_DEPENDENCY_SET CADscoutRuntime
   DIRECTORIES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin"
   PRE_EXCLUDE_REGEXES
     "api-ms-.*" "ext-ms-.*"
@@ -101,25 +97,25 @@ install(RUNTIME_DEPENDENCY_SET CADscoutLiteRuntime
   POST_EXCLUDE_REGEXES
     ".*/[Ww][Ii][Nn][Dd][Oo][Ww][Ss]/[Ss][Yy][Ss][Tt][Ee][Mm]32/.*"
     ".*/[Ww][Ii][Nn][Dd][Oo][Ww][Ss]/[Ss][Yy][Ss][Ww][Oo][Ww]64/.*"
-  RUNTIME DESTINATION . COMPONENT Lite
+  RUNTIME DESTINATION . COMPONENT CADscout
 )
 
 # The Microsoft C++ runtime (msvcp140.dll, vcruntime140.dll, ...) goes next to the exe, so the program also starts on
 # PCs without the Visual C++ Redistributable.
 set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION .)
-set(CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT Lite)
+set(CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT CADscout)
 include(InstallRequiredSystemLibraries)
 
 # License and third-party notices travel with the program (also embedded in the app, see resources/legal.qrc).
-install(FILES LICENSE THIRD-PARTY-NOTICES.txt DESTINATION . COMPONENT Lite)
+install(FILES LICENSE THIRD-PARTY-NOTICES.txt DESTINATION . COMPONENT CADscout)
 
 # List of the installed files, for Settings > General > Uninstall (it deletes exactly these, then the folder if it is empty).
 # Must stay the last install rule of the component, so it sees every file.
 install(CODE [[
   get_filename_component(_cadscout_dir "${CMAKE_INSTALL_PREFIX}" ABSOLUTE)  # --prefix may be relative
   file(GLOB_RECURSE _cadscout_files RELATIVE "${_cadscout_dir}" "${_cadscout_dir}/*")
-  list(REMOVE_ITEM _cadscout_files "CADscoutLite-files.txt")
-  list(APPEND _cadscout_files "CADscoutLite-files.txt")
+  list(REMOVE_ITEM _cadscout_files "CADscout-files.txt")
+  list(APPEND _cadscout_files "CADscout-files.txt")
   string(REPLACE ";" "\n" _cadscout_text "${_cadscout_files}")
-  file(WRITE "${_cadscout_dir}/CADscoutLite-files.txt" "${_cadscout_text}\n")
-]] COMPONENT Lite)
+  file(WRITE "${_cadscout_dir}/CADscout-files.txt" "${_cadscout_text}\n")
+]] COMPONENT CADscout)

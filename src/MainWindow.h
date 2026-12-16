@@ -32,7 +32,7 @@ class MainWindow : public QMainWindow {
 public:
     MainWindow();
     ~MainWindow() override;
-    void openFile(const QString& path);
+    void openFile(const QString& path, int browseStep = 0);
     void showTree();
     void setScreenshotPath(const QString& p) { screenshotPath_ = p; }
     void setClickPoint(const QPoint& p) { clickPoint_ = p; hasClick_ = true; }  // debug: select before screenshot
@@ -57,7 +57,7 @@ private:
     void updateWindowControls();
     void layoutResizeGrips();
     void toggleMaximized();
-    void updateBrand();  // "CADScout" (+ "Lite") at the left of the top bar, coloured for the light or dark theme
+    void updateBrand();  // "CADScout" at the left of the top bar, coloured for the light or dark theme
     QString sizeText(float x, float y, float z) const;  // "W × D × H mm" (or in) in the status bar
     QString partSizeText(size_t part) const;            // size of one part, empty when it has no triangles
     void updateOverallInfo();                            // info_ = infoBase_ + the size of the whole model (single plate only)
@@ -101,7 +101,7 @@ private:
     void buildTree();
     // source: the file that was read (for a zip: the unpacked copy); skipped: zip side files that could not be unpacked.
     void onLoaded(std::shared_ptr<Model> model, const QString& path, const QString& error, bool keepView,
-                  const QString& source, int skipped);
+                  const QString& source, int skipped, bool fromMemory);
     QString askForModel();  // the Open dialog; empty when cancelled
 
     std::vector<std::pair<QToolButton*, QString>> iconButtons_;
@@ -122,18 +122,25 @@ private:
     QString statusText_;  // full text; the label shows a shortened copy when the window is narrow
     QLabel* hint_;
     bool loading_ = false;
-    QPointer<QThread> loader_;  // captures `this`, so it must finish before the window is destroyed
+    void startLoader(QThread* thread, bool speculative = false);
+    void stopLoaders();
+    std::vector<QPointer<QThread>> loaders_;  // include cache writers still finishing after a quick switch
+    struct BrowseModel;
+    std::shared_ptr<BrowseModel> ahead_, back_;
+    QTimer browseTimer_;
+    void prepareNeighbour();
+    void cancelNeighbour();
+    int browseStep_ = 0;
+    MeshQuality loadingQuality_ = MeshQuality::Balanced, shownQuality_ = MeshQuality::Balanced;
     std::shared_ptr<LoadProgress> progress_;  // stage, fraction and cancel flag of the running load
     QString screenshotPath_;
     bool keepViewNext_ = false;  // the next load is a reload of the open file: keep the camera
-    bool keepCameraNext_ = false;  // the next load is another file opened with the arrow keys: keep the camera
-    bool loadKeepsCamera_ = false;  // the running load keeps the camera (keepCameraNext_ when it started)
+    bool loadKeepsCamera_ = false;  // the running load keeps the camera (arrow keys)
     bool keepCameraBrowse_ = true;  // Settings > General: the arrow keys keep the camera angle
     struct RefJob {
         std::shared_ptr<LoadProgress> progress;
         int id = 0;
     };
-    std::vector<QPointer<QThread>> refLoaders_;              // background part loads (old ones may still be finishing)
     std::map<QString, std::shared_ptr<Model>> refModels_;    // loaded background parts by path
     std::map<QString, RefJob> refJobs_;                      // background parts being read (only the newest job per path counts)
     int refLoadId_ = 0;
@@ -144,7 +151,7 @@ private:
     QString previousFile_;  // the file shown before a load started: back to it when the load is cancelled or fails
     QString browseFrom_;    // a file that failed to open: the arrow keys continue from it (empty otherwise)
     QLabel* brandLabel_ = nullptr;  // app name at the left of the top bar
-    QWidget* nameBox_ = nullptr;    // holds the file name (and in Lite the arrow with the file menu)
+    QWidget* nameBox_ = nullptr;    // holds the file name (and the arrow with the file menu)
     QLabel* titleLabel_ = nullptr;  // name of the open file, in the middle of the top bar
     QToolButton* minBtn_ = nullptr;
     QToolButton* maxBtn_ = nullptr;

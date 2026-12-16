@@ -117,7 +117,7 @@ std::wstring fileExtsKey(const QString& ext) {
     return L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\." + ext.toStdWString();
 }
 
-// File-type ProgIds of the current user that open a file with a program named like ours (CADscoutLite.exe), for example
+// File-type ProgIds of the current user that open a file with a program named like ours (CADscout.exe), for example
 // "stp_auto_file", which Windows makes when "Open with > Choose another app" picks the exe.
 std::set<std::wstring> ourProgIds(const QString& ext, const std::wstring& exe) {
     std::set<std::wstring> candidates;
@@ -176,7 +176,7 @@ bool updateApplicationEntry(const std::wstring& exe) {
     const std::wstring file = exe.substr(exe.find_last_of(L"\\/") + 1);
     const std::wstring key = L"Software\\Classes\\Applications\\" + file;
     bool changed = false;
-    changed |= writeString(key, L"FriendlyAppName", L"CADscout Lite");
+    changed |= writeString(key, L"FriendlyAppName", L"CADscout");
     changed |= writeString(key + L"\\DefaultIcon", nullptr, quoted(exe) + L",0");
     changed |= writeString(key + L"\\shell\\open\\command", nullptr, quoted(exe) + L" \"%1\"");
     for (const QString& ext : modelExtensions())
@@ -187,7 +187,7 @@ bool updateApplicationEntry(const std::wstring& exe) {
 std::wstring startMenuLink() {
     PWSTR folder = nullptr;
     std::wstring path;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Programs, 0, nullptr, &folder))) path = std::wstring(folder) + L"\\CADscout Lite.lnk";
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Programs, 0, nullptr, &folder))) path = std::wstring(folder) + L"\\CADscout.lnk";
     CoTaskMemFree(folder);
     return path;
 }
@@ -230,6 +230,14 @@ void updateStartMenu(bool on, const std::wstring& exe) {
 }
 
 }  // namespace
+
+bool localFile(const QString& path) {
+    const std::wstring name = QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()).toStdWString();
+    if (name.size() < 3 || name[1] != L':' || GetDriveTypeW(name.substr(0, 3).c_str()) != DRIVE_FIXED) return false;
+    const DWORD flags = GetFileAttributesW(name.c_str());
+    return flags != INVALID_FILE_ATTRIBUTES && !(flags & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_REPARSE_POINT |
+                                                          FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS));
+}
 
 void apply(bool explorerMenu, bool startMenu) {
     const std::wstring exe = exePath();
@@ -288,14 +296,14 @@ bool uninstall() {
     RegDeleteKeyW(HKEY_CURRENT_USER, org.c_str());  // fails (and keeps it) while it still has other entries
 
     // Cache and temporary files.
-    const QString data = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);  // ...\CADscout\CADscout Lite
+    const QString data = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);  // ...\CADscout\CADscout
     QDir(data).removeRecursively();
     QDir().rmdir(QFileInfo(data).absolutePath());  // ...\CADscout, only when empty
     QDir(QDir::tempPath() + "/CADscout").removeRecursively();
 
     // The program's own files: a hidden PowerShell script waits until every CADscout window of this folder has closed.
     const QString dir = programFolder();
-    if (!QFileInfo::exists(dir + "\\CADscoutLite-files.txt")) return false;
+    if (!QFileInfo::exists(dir + "\\CADscout-files.txt")) return false;
     QString quotedDir = dir;
     quotedDir.replace("'", "''");
     const QString script = QDir::toNativeSeparators(QDir::tempPath() + QString("/CADscout-uninstall-%1.ps1")
@@ -307,7 +315,7 @@ bool uninstall() {
         "while ((Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($dir + '\\', 'OrdinalIgnoreCase') }) -and "
         "(Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }\r\n"
         "Start-Sleep -Milliseconds 500\r\n"
-        "$list = Join-Path $dir 'CADscoutLite-files.txt'\r\n"
+        "$list = Join-Path $dir 'CADscout-files.txt'\r\n"
         "foreach ($f in Get-Content -LiteralPath $list -Encoding UTF8) { if ($f.Trim()) { Remove-Item -LiteralPath (Join-Path $dir $f.Trim()) -Force } }\r\n"
         "Remove-Item -LiteralPath $list -Force\r\n"
         "Get-ChildItem -LiteralPath $dir -Directory -Recurse | Sort-Object { $_.FullName.Length } -Descending | "

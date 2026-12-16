@@ -2,15 +2,26 @@
 
 **CAD & 3D print file viewer for Windows.** Open a model, look around, see what is in it. No CAD program needed.
 
-This fork builds only **CADscout Lite** – a small, fast window for a quick look at a model.
+A small, fast window for a quick look at a model.
 
 ## Download
 
 Every push to `main` is built on GitHub (`.github/workflows/build.yml`). Download the zip from
 [Releases](../../releases) ("Latest build"), or from the **Artifacts** of the newest run in the Actions tab, unpack it
-anywhere and run `CADscoutLite.exe` (no installer; the zip holds every DLL it needs).
+anywhere and run `CADscout.exe` (no installer; the zip holds every DLL it needs).
 
-## What CADscout Lite does
+### Upgrading from the previous edition
+
+Close the old viewer. Unpack the entire new folder separately and run `CADscout.exe` once **before**
+uninstalling the old version. An empty profile imports your settings, including background parts and
+their opacity. Check them and close the new viewer. Now you can uninstall the old copy from its own
+Settings > General, then reopen CADscout to restore the Explorer menu. Windows may ask you to choose
+the new executable as your default viewer. The model cache rebuilds automatically.
+
+Keep the two folders separate. The old uninstaller deletes the DLLs listed in its own folder.
+Under Program Files, Windows may require administrator approval to remove leftover files.
+
+## What CADscout does
 
 - **Look around:** left drag orbits, right drag pans, middle drag or the wheel zooms (changeable in Settings), Ctrl + left
   drag rotates the view around the screen centre, a view cube for standard views, fit, parallel view (perspective in
@@ -23,7 +34,9 @@ anywhere and run `CADscoutLite.exe` (no installer; the zip holds every DLL it ne
   **background parts** (a list in Settings > Background Part, or "Add as Background Part" in the file name menu) stay in
   the view whatever file is open, at a shared opacity or one per part, with or without their edge lines; the B key
   shows or hides them. They are always kept in the
-  cache, so they appear quickly at every start.
+  cache, so they appear quickly at every start. On large displays with at least three transparent
+  backgrounds, the view temporarily uses fewer pixels during navigation. It sharpens when motion stops.
+  Snapshots keep full quality.
 - **Feels installed:** "View with CADscout" in Explorer's right-click menu (on Windows 11 under "Show more options"), a
   Start menu entry that Windows search finds, and the proper name in "Open with" (each can be switched off in
   Settings > General). Settings > General > Uninstall removes the program and everything it saved.
@@ -34,8 +47,10 @@ anywhere and run `CADscoutLite.exe` (no installer; the zip holds every DLL it ne
 - **Snapshot:** Ctrl+C copies the view as a sharp picture with a transparent background.
 - **Follows your work:** the file reloads by itself when it is saved again (F5 to reload by hand), keeping the camera
   and the hidden or transparent parts.
-- **Browse:** the Left/Right arrow keys open the previous/next model in the folder; recent files; open a second window
-  (Ctrl+N); drag and drop.
+- **Browse:** Left and Right open the previous or next model in the folder. For local STEP files up to
+  64 MiB, CADscout can prepare one file ahead and keep the previous model in memory. Turning off arrow-key
+  browsing in Settings > General also turns off preloading. You can also use recent files, open a second
+  window (Ctrl+N), or drag and drop a file.
 - **3D printing projects:** for 3MF files a side panel (key I) shows the printer, print profile, filaments, plates,
   objects and the slicing result.
 
@@ -54,7 +69,7 @@ anywhere and run `CADscoutLite.exe` (no installer; the zip holds every DLL it ne
 | 3MF, including Bambu Studio / Orca Slicer projects | `.3mf` |
 | DXF (ASCII; 3D faces and 2D lines) | `.dxf` |
 
-CADscout Lite also opens these files inside a `.zip` archive without unpacking it first (it asks which one when the zip
+CADscout also opens these files inside a `.zip` archive without unpacking it first (it asks which one when the zip
 holds several).
 
 For Bambu Studio / Orca Slicer projects it shows every plate with its printer bed, the objects and parts with their
@@ -72,7 +87,7 @@ cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.c
 build_all.bat
 ```
 
-`build_all.bat` builds CADscout Lite and stages it with all its DLLs in `build\package\Lite`.
+`build_all.bat` builds CADscout and stages it with all its DLLs in `build\package\CADscout`.
 
 The version number lives only in `vcpkg.json` (`version-string`). Test models are in `samples/`.
 
@@ -88,9 +103,8 @@ Their licenses are listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt),
 ## Support
 
 CADscout is free, and nothing is unlocked by paying. If it is useful to you, you can support its development with a
-donation on [Buy Me a Coffee](https://www.buymeacoffee.com/luismatias) or [Ko-fi](https://ko-fi.com/oluismatias)
-(also linked in the app, in the About window).
+donation on [Buy Me a Coffee](https://www.buymeacoffee.com/luismatias) or [Ko-fi](https://ko-fi.com/oluismatias).
 
 ## Status
 
-Early version: CADscout Lite has not been tested with many files yet.
+Early version: CADscout has not been tested with many files yet.

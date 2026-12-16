@@ -34,16 +34,20 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     app.setStyleSheet(modernStyleSheet());
     QApplication::setOrganizationName("CADscout");
-    QApplication::setApplicationName("CADscout Lite");
-    QApplication::setApplicationDisplayName("CADscout Lite");
+    QApplication::setApplicationName("CADscout");
+    QApplication::setApplicationDisplayName("CADscout");
 
-    // The app used to be called "STEP Viewer". Copy settings saved under that name (mouse controls, plate,
-    // mesh quality, last folder) once, the first time the new name runs.
+    // Copy preferences before the previous installation is removed. Never overwrite an existing profile.
     {
         QSettings current;
+        current.setFallbacksEnabled(false);
         if (current.allKeys().isEmpty()) {
-            QSettings old("StepViewer", "STEP Viewer Light");
-            for (const QString& key : old.allKeys()) current.setValue(key, old.value(key));
+            QSettings previous("CADscout", "CADscout Lite");
+            previous.setFallbacksEnabled(false);
+            QSettings legacy("StepViewer", "STEP Viewer Light");
+            const QSettings& source = previous.allKeys().isEmpty() ? legacy : previous;
+            for (const QString& key : source.allKeys()) current.setValue(key, source.value(key));
+            current.sync();
         }
     }
 

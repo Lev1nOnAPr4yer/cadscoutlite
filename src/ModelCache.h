@@ -12,11 +12,11 @@
 // It lives in the app's own local data folder and never leaves the PC.
 namespace ModelCache {
 
-constexpr double kDefaultMinLoadSeconds = 3.0;  // faster loads are not worth storing (Settings > Cache can change it)
+constexpr double kDefaultMinLoadSeconds = 1.0;  // cache typical folder browsing loads
 
 bool enabled();         // QSettings cache/enabled, on by default
 int limitMegabytes();   // QSettings cache/limitMb, 2048 by default
-double minLoadSeconds();  // QSettings cache/minSeconds, 3 by default: only loads at least this slow are stored
+double minLoadSeconds();  // QSettings cache/minSeconds, 1 by default: only loads at least this slow are stored
 void setEnabled(bool on);
 void setLimitMegabytes(int mb);
 void setMinLoadSeconds(double seconds);

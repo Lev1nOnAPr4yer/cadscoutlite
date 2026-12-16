@@ -1,9 +1,9 @@
-# Builds CADscout Lite for Windows on every push to main (or by hand: Actions > Build CADscout Lite > Run workflow).
-# The result is a zip with CADscoutLite.exe and every file it needs:
+# Builds CADscout for Windows on every push to main (or by hand: Actions > Build CADscout > Run workflow).
+# The result is a zip with CADscout.exe and every file it needs:
 #   - under the run's "Artifacts" (Actions tab), and
 #   - on the Releases page as "Latest build" (rebuilt on every push to main).
 # The first run builds Qt and OpenCASCADE from source (about 1-2 hours); later runs reuse them and take a few minutes.
-name: Build CADscout Lite
+name: Build CADscout
 
 on:
   push:
@@ -80,24 +80,25 @@ jobs:
         run: Get-ChildItem "$env:VCPKG_ROOT\buildtrees" -Recurse -Filter "*-err.log" -ErrorAction SilentlyContinue | ForEach-Object { "==== $($_.FullName)"; Get-Content $_.FullName -Tail 60 }
 
       - name: Build
-        run: cmake --build build --config Release --target CADscoutLite
+        run: cmake --build build --config Release --target CADscout
 
       - name: Collect the program and its DLLs
         shell: pwsh
         run: |
-          cmake --install build --config Release --prefix build/package/CADscoutLite --component Lite
+          cmake --install build --config Release --prefix build/package/CADscout --component CADscout
           $version = Get-Content build/version.txt
           "VERSION=$version" >> $env:GITHUB_ENV
-          Get-ChildItem build/package/CADscoutLite -Recurse | Select-Object -ExpandProperty FullName
-          if (-not (Test-Path build/package/CADscoutLite/CADscoutLite.exe)) { throw "CADscoutLite.exe is missing" }
-          if (-not (Test-Path build/package/CADscoutLite/platforms/qwindows.dll)) { throw "platforms/qwindows.dll is missing" }
-          Compress-Archive -Path build/package/CADscoutLite -DestinationPath "build/CADscoutLite-$version-windows.zip"
+          Get-ChildItem build/package/CADscout -Recurse | Select-Object -ExpandProperty FullName
+          if (-not (Test-Path build/package/CADscout/CADscout.exe)) { throw "CADscout.exe is missing" }
+          if (-not (Test-Path build/package/CADscout/platforms/qwindows.dll)) { throw "platforms/qwindows.dll is missing" }
+          if (-not (Test-Path build/package/CADscout/CADscout-files.txt)) { throw "Uninstall file list is missing" }
+          Compress-Archive -Path build/package/CADscout -DestinationPath "build/CADscout-$version-windows.zip"
 
       - name: Upload the zip (Actions > this run > Artifacts)
         uses: actions/upload-artifact@v4
         with:
-          name: CADscoutLite-${{ env.VERSION }}-windows
-          path: build/package/CADscoutLite
+          name: CADscout-${{ env.VERSION }}-windows
+          path: build/package/CADscout
 
       - name: Update the "Latest build" release
         if: github.ref == 'refs/heads/main'
@@ -109,9 +110,9 @@ jobs:
           for ($try = 1; $try -le 5; $try++) {
             gh release delete latest --cleanup-tag --yes 2>$null
             Start-Sleep -Seconds (5 * $try)
-            gh release create latest "build/CADscoutLite-$env:VERSION-windows.zip" --target $env:GITHUB_SHA `
-              --title "Latest build (CADscout Lite $env:VERSION)" `
-              --notes "Built automatically from the newest commit on main ($env:GITHUB_SHA). Download the zip, unpack it anywhere and run CADscoutLite.exe." `
+            gh release create latest "build/CADscout-$env:VERSION-windows.zip" --target $env:GITHUB_SHA `
+              --title "Latest build (CADscout $env:VERSION)" `
+              --notes "Built automatically from the newest commit on main ($env:GITHUB_SHA). Unpack the zip in its own folder and run CADscout.exe. If upgrading from the previous edition, launch the new copy before uninstalling the old one to import your settings. See the README for the upgrade steps." `
               --latest
             if ($LASTEXITCODE -eq 0) { exit 0 }
             Write-Host "Attempt $try failed, trying again"

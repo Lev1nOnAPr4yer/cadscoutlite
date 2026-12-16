@@ -1,8 +1,8 @@
-# CADscout Lite (Qt6 + OpenCASCADE, Windows)
+# CADscout (Qt6 + OpenCASCADE, Windows)
 
 ## Rule: rebuild after every code change
 After any prompt in which you change source, CMake or resource files, build before finishing and report whether it
-succeeded. On Windows: `cmd /c build_all.bat` from the project root (builds Lite and stages `build\package\Lite`; if the exe
+succeeded. On Windows: `cmd /c build_all.bat` from the project root (builds CADscout and stages `build\package\CADscout`; if the exe
 is locked because the app is open, tell the user to close it). Without Windows (e.g. a cloud session): push to `main` and
 check the GitHub Actions run of `.github/workflows/build.yml` (it also publishes the zip, see "GitHub build" below).
 
@@ -12,17 +12,14 @@ Not a software engineer: explain results in plain language and avoid jargon.
 ## Project summary
 A Windows desktop app for viewing 3D CAD models (STEP and other formats). Written in C++17 with Qt 6 (window/UI)
 and OpenCASCADE 8 (reads CAD files and turns surfaces into triangles). Libraries come from vcpkg (`vcpkg.json`,
-`vcpkg_installed/`). This fork only builds **CADscoutLite.exe**: the Full edition (`CADscoutFull.exe`), its code
-(`#ifndef CADSCOUT_LITE` branches), "Open in Full", the Microsoft Store/MSIX packaging, the Explorer right-click DLL and the
-`make_sample` tool were removed on the user's request ("I only want and need CAD Lite"). There are no `CADSCOUT_LITE`
-switches any more; notes below that still mention Full or the Store describe the history of the code.
-- **CADscoutLite.exe** – minimal frameless window (no Windows title bar: own top bar with "CAD**scout** Lite" at the left,
+`vcpkg_installed/`). This fork builds **CADscout.exe**. Notes below about a separate Full edition describe its history.
+- **CADscout.exe** – minimal frameless window (no Windows title bar: own top bar with "CAD**scout**" at the left,
   the file name in the middle, min/max/close buttons, resize grips; `MainWindow::buildWindowControls`/`TitleLabel`),
   icon-only toolbar, view cube in the bottom-left corner (since 0.7.0), section view button in the bottom-right corner
   (0.10.0; the Snapshot, Isometric and Perspective buttons that were there were removed on the user's request: Ctrl+C and the
   file name menu still make snapshots, the cube gives the standard views, and perspective is Settings > General "View",
   `view/perspective`, default off = parallel). The assembly tree, Fit and Edges
-  buttons are still created by the code but hidden (left from the shared Full/Lite code).
+  buttons are still created by the code but hidden (left from the shared edition code).
   Windows snapping (0.11.2, user: dragging to the top edge did not maximize): Qt gives a frameless window only `WS_POPUP`, and
   Windows snaps only resizable windows, so `WindowsIntegration::allowSnapping` adds `WS_THICKFRAME | WS_MAXIMIZEBOX |
   WS_MINIMIZEBOX | WS_SYSMENU` (called from `MainWindow::event` on WinIdChange/Show). Qt answers WM_NCCALCSIZE with 0 for
@@ -60,21 +57,19 @@ How it works:
 - `SettingsDialog` – searchable settings for mouse controls and mesh quality.
 - `Icons.h` + `resources/icons/` – Tabler SVG icons (MIT), recoloured for the theme.
 
-Packaging: `CMakeLists.txt` defines the target `CADscoutLite` and the install component `Lite`, which copies the exe, the
+Packaging: `CMakeLists.txt` defines the target `CADscout` and the install component `CADscout`, which copies the exe, the
 needed DLLs, `platforms/qwindows.dll`, the Microsoft C++ runtime DLLs (`InstallRequiredSystemLibraries`, so no Visual C++
 Redistributable is needed) and the licence files. The program is distributed as that folder, zipped (no installer).
 
 GitHub build (`.github/workflows/build.yml`, Windows runner): on every push to `main` (or "Run workflow" by hand) it
 clones vcpkg at the pinned commit `VCPKG_COMMIT` (OpenCASCADE 8.0.1, Qt 6.12 at the time), builds the libraries with the
 release-only triplet `ci/triplets/x64-windows-release.cmake` (kept with actions/cache; the first run takes 1-2 hours,
-later runs minutes), builds `CADscoutLite`, installs the `Lite` component, uploads it as an artifact and replaces the
-GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zip`. To update the libraries, change
+later runs minutes), builds `CADscout`, installs the `CADscout` component, uploads it as an artifact and replaces the
+GitHub release `latest` ("Latest build") with `CADscout-<version>-windows.zip`. To update the libraries, change
 `VCPKG_COMMIT` (and regenerate `THIRD-PARTY-NOTICES.txt`).
 
 ## Name
-- The app is called **CADscout** (tagline "CAD & 3D print file viewer"); this fork is CADscout Lite only. It was
-  called "STEP Viewer" until the rename; the project folder is still `light_step_reader`. Do not use the old name in
-  new text. `main.cpp` copies settings saved under the old name once (QSettings org `StepViewer`).
+- The app is called **CADscout** (tagline "CAD & 3D print file viewer"). On first launch, `main.cpp` imports the previous viewer settings if the new profile is empty.
 - `README.md` describes the project for GitHub: keep its format list and build steps in sync when they change.
 
 ## License and distribution
@@ -85,15 +80,7 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
   not part of Settings) and installed next to the programs (`CMakeLists.txt` `install(FILES ...)`).
 - Qt is used under the LGPL v3 and must stay separate, replaceable DLLs (never link it statically). Same for OpenCASCADE
   (LGPL 2.1 + OCCT exception: keep the "uses Open CASCADE Technology" notice).
-- **Donation buttons** (Buy Me a Coffee, Ko-fi): shown only (the Settings "Support" page was removed on the user's request, 0.9.1)
-  in the About window, via `src/SupportButtons.cpp`; their web addresses are the two constants in `src/Support.h`
-  (set; an empty address would make the button say "not set up yet"). The same links are in README.md (Support section)
-  and `.github/FUNDING.yml` (GitHub "Sponsor" button): keep the three in sync. (Store rules, from when the app was in the Microsoft Store: Microsoft Store Policies
-  7.20, section 10.8.2): plain donations through a third-party payment service are allowed, also by opening the browser after
-  install, as long as donors get NOTHING in return (no features, no ad removal; that would require the Store's own in-app
-  purchase), the provider is named on the button, it is not presented as charity, and "uses a third-party payment service"
-  is declared in Partner Center at submission. So the buttons stay in the Store version. Also from the same policy: a
-  company account is required if the app/publisher name reads like a business.)
+- Donation links are on GitHub only. Keep the About window free of donation buttons.
 
 ## Versions and git
 - The project is a git repository (branch `main`). `build/` and `vcpkg_installed/` are generated and ignored (`.gitignore`).
@@ -103,7 +90,7 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
 - **No personal details in the repository**: commits use the anonymous identity `CADscout <noreply@cadscout.invalid>`
   (set locally in this repo on purpose; do not change it) and sample files/commit messages/docs must not contain the
   user's name, email, Windows user name or local paths. The repository address contains the GitHub account name; that cannot be avoided. Accepted exceptions (public
-  anyway): the donation page names in `src/Support.h`, README.md and `.github/FUNDING.yml`. Add no other personal details.
+  anyway): the donation page names in README.md and `.github/FUNDING.yml`. Add no other personal details.
 - **Commit only when the user asks.** Use short plain messages and end them with the attribution line from the session
   instructions. Never push anywhere unless asked.
 - **The version number lives only in `vcpkg.json` (`version-string`, x.y.z).** CMake reads it from there: the apps show it in
@@ -115,7 +102,7 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
 
 ## Notes
 - Model cache (both apps, `src/ModelCache.*`, Settings page "Cache"): loads that took at least the "Minimum load time" (1-30 s,
-  default 3 s, `cache/minSeconds`) are saved as finished models
+  default 1 s, `cache/minSeconds`) are saved as finished models
   (triangles, edges, tree) in `%LOCALAPPDATA%\CADscout\<app>\cache\models`, key = path + size + modification time + quality +
   app version (entries of other versions are deleted), default limit 2 GB (500 MB / 1 GB / 2 GB / 5 GB, QSettings `cache/enabled`,
   `cache/limitMb`), least recently used deleted first, the newest entry is always kept. Measured: 24 MB STEP -> 25 MB entry,
@@ -190,17 +177,16 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
   Supporting it for real would need a commercial toolkit (CAD Exchanger SDK, HOOPS Exchange, ...) run as a helper
   process on the loader thread, converting to a temporary STEP file before `loadModelFile` continues.
 - glTF/OBJ/VRML files that are Y-up are not rotated to Z-up (only glTF is converted).
-- Images in `resources/logo/`: `button-buymeacoffee.svg`, `button-kofi.bmp` (donation buttons), `qr-buymeacoffee.bmp`, `qr-kofi.bmp`
-  (QR codes) are embedded through `resources/logo.qrc`; Qt here cannot read PNG/WebP, so bitmaps there are BMP. `app-icon-lite.png` (cropped square, transparent) is the source of the program icon (`resources/app-lite.ico`, sizes 16-256, built by hand with Pillow; `resources/app-lite.rc` puts it into the exe). If a PNG is replaced, regenerate its .ico.
+- `resources/logo/app-icon.png` (cropped square, transparent) is the source of the program icon (`resources/app.ico`, sizes 16-256, built by hand with Pillow; `resources/app.rc` puts it into the exe). If a PNG is replaced, regenerate its .ico.
 - `main.cpp` checks at start (`openGlAvailable`) that an OpenGL 3.3 context can be created; if not it shows a plain message and exits
   instead of failing silently. The message dialog itself was not seen in a test (no PC without OpenGL 3.3 available).
-- Lite-only extras (formerly `#ifdef CADSCOUT_LITE`, `MainWindow.cpp`): Left/Right arrow keys open the previous/next model file of the current
+- Folder browsing (`MainWindow.cpp`): Left/Right arrow keys open the previous/next model file of the current
   file's folder (`browseFolder`, natural name order, wraps around; QSettings `browse/arrowKeys`, default on, switch in Settings >
   General); a small arrow right of Open lists the last 8 files (`recentFiles`, `showRecentMenu`, deleted files are dropped);
   the window size/position is remembered (`window/geometry`, saved in `closeEvent`); the status bar ends with the model size
   "W x D x H" (unit "mm" only for stp/step/igs/iges/brep/3mf/stl). A clicked part shows its own size instead
   (`partSizeText`); files with several print plates show no overall size, because the box around all plates belongs to no part.
-  Also Lite-only: Ctrl+C / Snapshot in the file name menu copies the view as a picture with a transparent background (no
+  Also: Ctrl+C / Snapshot in the file name menu copies the view as a picture with a transparent background (no
   background, plates or highlight; drawn offscreen at 3 times the view size with 4x multisampling and cropped to the model
   plus a small margin, so it is sharp and has no empty border; `Viewport::grabTransparentImage`, `ClipboardImage` writes a PNG by hand because Qt here has no
   PNG support, put on the clipboard as "PNG" + CF_DIBV5 with alpha; programs that read only a plain bitmap show their own
@@ -210,16 +196,16 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
   `showBarMenu`): Reload File, Show in Folder, Copy File Path, Snapshot, Open in New Window
   (Ctrl+N: choose a file, a second program window starts with `--new-window`, offset 40 px); Settings > General "Size units"
   mm / inch (`display/inches`, inches only where the file's unit is mm). Test registry values live under
-  `HKCU:\Software\CADscout\CADscout Lite` (QSettings turns "a/b" into a sub-key); delete test values afterwards.
+  `HKCU:\Software\CADscout\CADscout` (QSettings turns "a/b" into a sub-key); delete test values afterwards.
 - Language: English only (user request, 0.5.0). The texts stay wrapped in `tx("...")` / `tr8` / `tr8f` / `plural(n, "%1 object",
   "%1 objects")` (`src/Translate.*`), which now only fill in placeholders; the translation table, the Language setting and the
   language in the model cache key were removed (`main.cpp` deletes the old `ui/language` value). Keep using the wrappers for
   new texts. The old table (Portuguese, German, Spanish, Slovak) is in git history (before 0.5.0).
-- Loading progress (Lite): a card at the bottom of the view (after 0.5 s) shows the stage (`LoadProgress` in `StepLoader.h`:
+- Loading progress: a card at the bottom of the view (after 0.5 s) shows the stage (`LoadProgress` in `StepLoader.h`:
   reading, translating, repairing, meshing, preparing) and a percentage for STEP (OpenCASCADE reports through `LoadIndicator`;
   the parallel repair counts parts); Cancel or Esc sets `cancel`, the loader throws `LoadCancelled` at the next check and the
   previous model stays.
-- Hide parts (Lite): right click (without dragging) in the view opens a menu (the part is highlighted while it is open): Hide, Show Only,
+- Hide parts: right click (without dragging) in the view opens a menu (the part is highlighted while it is open): Hide, Show Only,
   Make Transparent / Make Solid, Show All, Make All Solid (`Viewport::contextRequested`, `setPartHidden`, `showOnlyPart`, `showAllParts`,
   `setPartTransparent`, `makeAllSolid`; per-part state in `Viewport::hidden_`: 0 solid, 1 hidden, 2 transparent). Hidden parts are not
   drawn, picked or copied; their edges are skipped through `Part::edgeFirst/edgeCount`. Transparent parts are drawn last at 25 %
@@ -228,7 +214,7 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
   the menu then offers "Make Solid" instead of "Make Transparent" (a version where the right click always hit the
   transparent part was rejected: the parts behind could no longer be right-clicked). A global X-ray (all parts, X key) existed
   briefly and was replaced by this on the user's request.
-- Zip files (Lite): a .zip opens the model inside it (Open dialog, drag-and-drop, command line, recent list). One model: opened
+- Zip files: a .zip opens the model inside it (Open dialog, drag-and-drop, command line, recent list). One model: opened
   directly; several: a menu in the middle of the view asks which (`chooseZipEntry`); none: a message. The chosen model is
   unpacked on the loader thread to `%TEMP%\CADscout\zip\<hash of zip path + entry>\` with the zip's modification time, so
   an unchanged zip reuses the copy and the model cache recognises it (`unpackZipModel`; folders unused for 7 days are removed).
@@ -239,7 +225,7 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
   from the inner file. Zip reading (`ZipFile`, `zipModelEntries`, `extractZipModel` in `ExtraFormats.cpp`) reads only the
   needed parts of the archive; stored and deflate entries, no zip64 (>4 GB), no passwords. Entry names without the UTF-8
   flag are converted from the PC's DOS code page (`zipNameToUtf8`). 3MF projects use the same `ZipFile` reader.
-- Review fixes (Lite review): a file that fails to open restores `currentFile_` (the menus, F5 and the watcher keep acting on
+- Review fixes: a file that fails to open restores `currentFile_` (the menus, F5 and the watcher keep acting on
   the model still shown) and remembers it in `browseFrom_` so the arrow keys step past it; the snapshot draws thick edges by
   drawing them several times one pixel apart (core OpenGL has no wide lines) and blends transparent parts with
   `glBlendFuncSeparate` so its alpha is right; cache temp files are named per process and only stale ones (15 min) are deleted.
@@ -301,23 +287,23 @@ GitHub release `latest` ("Latest build") with `CADscoutLite-<version>-windows.zi
      SystemFileAssociations\.<ext>\shell\CADscout`, single file only; Settings > General "Right-click menu",
      `windows/explorerMenu`, default on, off removes the keys). On Windows 11 it is under "Show more options": the compact menu
      needs a packaged app (the removed MSIX had an `IExplorerCommand` DLL for that).
-  2. A Start menu shortcut `CADscout Lite.lnk` (`FOLDERID_Programs`), which Windows search lists as an app (Settings > General
+  2. A Start menu shortcut `CADscout.lnk` (`FOLDERID_Programs`), which Windows search lists as an app (Settings > General
      "Start menu", `windows/startMenu`, default on, off deletes it). Rewritten only when it points elsewhere.
-  3. Always: `HKCU\Software\Classes\Applications\CADscoutLite.exe` (FriendlyAppName "CADscout Lite", icon, open command,
+  3. Always: `HKCU\Software\Classes\Applications\CADscout.exe` (FriendlyAppName "CADscout", icon, open command,
      SupportedTypes), so "Open with" shows the proper name and a type set to "always open with" keeps working after the folder
      moved. Never removed (removing it would break the user's file type choices).
-  4. Old entries: an "Open with" choice made for another copy of CADscoutLite.exe (0.4, or before the folder moved) leaves a
-     ProgId such as `stp_auto_file` pointing at the old exe; it showed as a second, broken "CADscout Lite" in "Open with".
+  4. Old entries: an "Open with" choice made for another copy of CADscout.exe (0.4, or before the folder moved) leaves a
+     ProgId such as `stp_auto_file` pointing at the old exe; it showed as a second, broken "CADscout" in "Open with".
      `repointOldEntries` points such ProgIds (found through `.ext` default and both `OpenWithProgids` lists) at this exe and
      removes them from the `OpenWithProgids` lists. The cause was not confirmed on the user's PC (guess from the symptom).
   Values are only written when different; `SHChangeNotify(SHCNE_ASSOCCHANGED)` after a change. Right-click entry and Start
   menu confirmed working by the user (0.5.0).
 - Uninstall (0.5.0, Settings > General "Uninstall CADscout...", confirmation box): `MainWindow::uninstall` cancels and waits
   for all loads, then `WindowsIntegration::uninstall` removes the right-click entry, Start menu shortcut, `Applications\
-  CADscoutLite.exe`, our ProgIds, `UserChoice` entries that point at them, `OpenWithList` entries, the settings key
-  (`HKCU\Software\CADscout\CADscout Lite`, then `CADscout` if empty), `%LOCALAPPDATA%\CADscout\CADscout Lite` (cache) and
+  CADscout.exe`, our ProgIds, `UserChoice` entries that point at them, `OpenWithList` entries, the settings key
+  (`HKCU\Software\CADscout\CADscout`, then `CADscout` if empty), `%LOCALAPPDATA%\CADscout\CADscout` (cache) and
   `%TEMP%\CADscout`, and starts a hidden PowerShell script (`%TEMP%\CADscout-uninstall-<pid>.ps1`, deletes itself) that waits
-  until no process runs from the program folder (max 2 min), deletes exactly the files in `CADscoutLite-files.txt`, then
+  until no process runs from the program folder (max 2 min), deletes exactly the files in `CADscout-files.txt`, then
   empty folders. That list is written by the last `install(CODE ...)` rule in `CMakeLists.txt` (keep it last); without it
   (unpackaged build) the folder is left and the user is told to delete it. The app then quits without saving anything
   (`uninstalling_`; late load results are ignored). Not tested on a real PC yet.

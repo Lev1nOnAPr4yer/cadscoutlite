@@ -22,14 +22,14 @@ public:
     SettingsDialog(const Controls& initial, int meshQuality, const PlateSettings& plate, QWidget* parent = nullptr);
     Controls controls() const;
     int meshQuality() const;  // 0 fast, 1 balanced, 2 high
-    bool browseWithArrows() const;  // Lite only
-    bool autoReload() const;  // Lite only
+    bool browseWithArrows() const;
+    bool autoReload() const;
     bool keepCameraWhenBrowsing() const;  // the arrow keys keep the camera angle
     std::vector<BackgroundPart> backgroundParts() const;
     bool perspective() const;  // perspective instead of parallel view  // background parts with their own options, in list order
     int backgroundOpacity() const;        // percent, 5..100
     bool backgroundVisible() const;
-    bool useInches() const;   // Lite only
+    bool useInches() const;
     bool explorerMenu() const;  // "View with CADscout" in the Explorer right-click menu
     bool startMenu() const;     // Start menu shortcut (Windows search) and the "Open with" name
     bool uninstallRequested() const { return uninstallRequested_; }  // "Uninstall" confirmed (the dialog was closed)
@@ -50,7 +50,7 @@ private:
     void addItem(int category, const QString& title, const QString& description, QWidget* control);
     void addWide(int category, const QString& description, QWidget* control, const QString& keywords,
                  QTableWidget* table = nullptr);  // full-width item without a "Category: Title" line
-    void buildGeneralItems(int category);  // Lite only
+    void buildGeneralItems(int category);
     void buildControlsItems(int category);
     void buildShortcutItems(int category);
     void refreshControlsTable();
@@ -78,15 +78,15 @@ private:
     QComboBox* modifier_[kBindings];
     QCheckBox* invert_;
     QCheckBox* turntable_ = nullptr;
-    QCheckBox* arrows_ = nullptr;  // Lite: Left/Right arrow keys open the previous/next file
-    QCheckBox* reload_ = nullptr;  // Lite: reload the file when it changes on disk
+    QCheckBox* arrows_ = nullptr;  // Left/Right arrow keys open the previous/next file
+    QCheckBox* reload_ = nullptr;  // reload the file when it changes on disk
     QCheckBox* keepCamera_ = nullptr;  // the arrow keys keep the camera angle
     std::vector<BackgroundPart> refParts_;
     QCheckBox* perspective_ = nullptr;  // background parts (file, own opacity, edges)
     QVBoxLayout* refRows_ = nullptr;   // their rows
     QSlider* refOpacity_ = nullptr;
     QCheckBox* refVisible_ = nullptr;
-    QComboBox* units_ = nullptr;   // Lite: sizes in millimetres or inches
+    QComboBox* units_ = nullptr;   // sizes in millimetres or inches
     QCheckBox* explorerMenu_ = nullptr;
     QCheckBox* startMenu_ = nullptr;
     bool uninstallRequested_ = false;

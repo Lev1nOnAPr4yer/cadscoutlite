@@ -3,7 +3,7 @@
 #include <initializer_list>
 #include <string>
 
-// Interface texts. CADscout Lite is English only: the texts are written in English in the code and these helpers only fill in
+// Interface texts. CADscout is English only: the texts are written in English in the code and these helpers only fill in
 // numbers and names. (The app used to have a translation table; the calls stay so a language could be added back later.)
 inline const char* tr8(const char* english) { return english; }
 inline QString tx(const char* english) { return QString::fromUtf8(english); }
