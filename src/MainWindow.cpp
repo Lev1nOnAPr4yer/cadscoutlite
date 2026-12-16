@@ -182,8 +182,8 @@ MainWindow::MainWindow() {
     keepCameraBrowse_ = QSettings().value("browse/keepCamera", true).toBool();
     inches_ = QSettings().value("display/inches", false).toBool();
     browseTimer_.setSingleShot(true);
-    browseTimer_.setInterval(200);
-    connect(&browseTimer_, &QTimer::timeout, this, &MainWindow::prepareNeighbour);
+    browseTimer_.setInterval(0);
+    connect(&browseTimer_, &QTimer::timeout, this, &MainWindow::refreshNeighbours);
     reloadTimer_.setSingleShot(true);
     reloadTimer_.setInterval(800);
     connect(&reloadTimer_, &QTimer::timeout, this, &MainWindow::checkReload);
@@ -580,7 +580,7 @@ void MainWindow::startLoader(QThread* thread, bool speculative) {
 }
 
 void MainWindow::stopLoaders() {
-    cancelNeighbour();
+    clearBrowseCache();
     if (progress_) progress_->cancel = true;
     for (auto& [path, job] : refJobs_) job.progress->cancel = true;
     for (const auto& thread : loaders_)
@@ -845,8 +845,7 @@ void MainWindow::openAbout() {
 }
 
 void MainWindow::openSettings() {
-    cancelNeighbour();
-    back_.reset();
+    clearBrowseCache();
     SettingsDialog dlg(viewport_->controls(), QSettings().value("mesh/quality", 1).toInt(), viewport_->plateSettings(),
                        this);
     const int result = dlg.exec();
@@ -889,6 +888,7 @@ void MainWindow::openSettings() {
         plate.save();
         viewport_->setPlateSettings(plate);
     }
+    if (model_ && !loading_) browseTimer_.start();
 }
 
 void MainWindow::uninstall() {
@@ -1132,41 +1132,56 @@ void MainWindow::cancelLoad() {
     updateLoadCard();
 }
 
-static QString neighbourPath(const QString& from, int step) {
-    const QFileInfo current(from);
-    QStringList filters;
-    for (const QString& e : modelExtensions()) filters << "*." + e;
-    QStringList names = current.dir().entryList(filters, QDir::Files);
-    QCollator collator;
-    collator.setNumericMode(true);
-    collator.setCaseSensitivity(Qt::CaseInsensitive);
-    std::sort(names.begin(), names.end(), collator);
-    if (names.isEmpty()) return {};
-    const int count = int(names.size());
-    int target = -1;
-    for (int i = 0; i < count; ++i)
-        if (names[i].compare(current.fileName(), Qt::CaseInsensitive) == 0) target = i;
-    if (target >= 0) {
-        if (count < 2) return {};
-        target = (target + step + count) % count;
-    } else {
-        // The open file is not in the list (renamed, deleted or an unlisted type): continue from where its name would
-        // sort, so no file is skipped.
-        int after = 0;  // first name that sorts after the open file
-        while (after < count && collator.compare(names[after], current.fileName()) < 0) ++after;
-        target = step > 0 ? after % count : (after - 1 + count) % count;
+// Navigation and preloading use exactly the same order, including wraparound and deleted files.
+namespace {
+class FolderOrder {
+public:
+    explicit FolderOrder(const QString& from) : dir_(QFileInfo(from).absoluteDir()) {
+        const QString file = QFileInfo(from).fileName();
+        QStringList filters;
+        for (const QString& e : modelExtensions()) filters << "*." + e;
+        names_ = dir_.entryList(filters, QDir::Files, QDir::Unsorted);
+        QCollator collator;
+        collator.setNumericMode(true);
+        collator.setCaseSensitivity(Qt::CaseInsensitive);
+        std::sort(names_.begin(), names_.end(), collator);
+        for (int i = 0; i < names_.size(); ++i) {
+            if (names_[i].compare(file, Qt::CaseInsensitive) == 0) {
+                current_ = i;
+                return;
+            }
+        }
+        // If the original disappeared, start at its insertion point.
+        while (after_ < names_.size() && collator.compare(names_[after_], file) < 0) ++after_;
     }
-    return current.dir().filePath(names[target]);
-}
+
+    QString at(int step) const {
+        const int n = int(names_.size());
+        if (!n) return {};
+        const int base = current_ >= 0 ? current_ : after_ - (step > 0 ? 1 : 0);
+        const int index = ((base + step) % n + n) % n;
+        return index == current_ ? QString() : dir_.filePath(names_[index]);
+    }
+
+private:
+    QDir dir_;
+    QStringList names_;
+    int current_ = -1, after_ = 0;
+};
+}  // namespace
 
 void MainWindow::browseFolder(int step) {
     const QString from = browseFrom_.isEmpty() ? currentFile_ : browseFrom_;
-    if (loading_ || from.isEmpty() || !arrowKeys_) return;
-    const QString path = neighbourPath(from, step);
+    if (from.isEmpty() || !arrowKeys_ || uninstalling_) return;
+    if (loading_) {
+        // Combine rapid presses so a busy reader can jump straight to the requested version.
+        pendingSteps_ += step;
+        return;
+    }
+    const QString path = FolderOrder(from).at(step);
     if (!path.isEmpty()) openFile(path, step);
 }
 
-// Only keep one prediction and the last STEP model. Neither is used for an explicit reload.
 // The worker publishes the result once. Only a foreground loader (never the UI) waits for it.
 struct MainWindow::BrowseModel {
     QString path;
@@ -1186,32 +1201,86 @@ struct MainWindow::BrowseModel {
     }
 };
 
-static bool smallStep(const QString& path, qint64 bytes) {
-    const QString ext = QFileInfo(path).suffix().toLower();
-    return (ext == "stp" || ext == "step") && bytes > 0 && bytes <= 64 * 1024 * 1024;
+void MainWindow::cancelNeighbour() {
+    if (preparing_) preparing_->progress->cancel = true;
+    preparing_.reset();
 }
 
-void MainWindow::cancelNeighbour() {
+void MainWindow::clearBrowseCache() {
     browseTimer_.stop();
-    if (ahead_) ahead_->progress->cancel = true;
-    ahead_.reset();
+    cancelNeighbour();
+    neighbours_.clear();
+    browseQueue_.clear();
+    browseCache_.clear();
+}
+
+// Keep the closest neighbours first. Limit retained geometry independently of the disk cache.
+void MainWindow::trimBrowseCache() {
+    size_t remaining = 512 * 1024 * 1024;
+    decltype(browseCache_) keep;
+    for (const QString& path : neighbours_) {
+        const auto it = browseCache_.find(path);
+        if (it == browseCache_.end()) continue;
+        const Model& m = *it->second->model;
+        size_t bytes = m.edges.capacity() * sizeof(float) + m.parts.capacity() * sizeof(Part) + m.nodes.capacity() * sizeof(Node);
+        for (const auto& batch : m.batches)
+            bytes += batch.vertices.capacity() * sizeof(float) + batch.indices.capacity() * sizeof(uint32_t);
+        for (const auto& part : m.parts) bytes += part.ranges.capacity() * sizeof(PartRange);
+        if (bytes > remaining) continue;
+        remaining -= bytes;
+        keep.emplace(path, it->second);
+    }
+    browseCache_.swap(keep);
+}
+
+void MainWindow::refreshNeighbours() {
+    if (loading_ || uninstalling_ || !model_) return;
+    if (!arrowKeys_ || !screenshotPath_.isEmpty()) {
+        clearBrowseCache();
+        return;
+    }
+    const FolderOrder order(currentFile_);
+    const int direction = browseStep_ < 0 ? -1 : 1;
+    neighbours_.clear();
+    browseQueue_.clear();
+    for (int distance = 1; distance <= 3; ++distance) {
+        for (int sign : {direction, -direction}) {
+            const QString path = order.at(distance * sign);
+            if (path.isEmpty() || neighbours_.contains(path)) continue;
+            neighbours_.append(path);
+            const QFileInfo info(path);
+            const auto cached = browseCache_.find(path);
+            if (cached != browseCache_.end()) {
+                if (cached->second->matches(path, info.size(), info.lastModified(), shownQuality_)) continue;
+                browseCache_.erase(cached);
+            }
+            if (WindowsIntegration::localFile(path)) browseQueue_.append(path);
+        }
+    }
+    trimBrowseCache();
+    if (preparing_) {
+        const QFileInfo info(preparing_->path);
+        if (!preparing_->matches(preparing_->path, info.size(), info.lastModified(), shownQuality_) ||
+            !browseQueue_.removeOne(preparing_->path)) cancelNeighbour();
+    }
+    prepareNeighbour();
 }
 
 void MainWindow::prepareNeighbour() {
-    if (loading_ || uninstalling_ || !arrowKeys_ || !refJobs_.empty() || !screenshotPath_.isEmpty() ||
-        !smallStep(currentFile_, loadedSize_) || !WindowsIntegration::localFile(currentFile_)) return;
-    const QString path = neighbourPath(currentFile_, browseStep_ ? browseStep_ : 1);
-    if (path.isEmpty() || !WindowsIntegration::localFile(path)) return;
+    if (loading_ || uninstalling_ || preparing_ || browseQueue_.isEmpty()) return;
+    const QString path = browseQueue_.takeFirst();
     const QFileInfo info(path);
-    if (!smallStep(path, info.size()) || (back_ && back_->matches(path, info.size(), info.lastModified(), shownQuality_))) return;
-
-    const bool cache = ModelCache::enabled();
     auto job = std::make_shared<BrowseModel>(path, info.size(), info.lastModified(), shownQuality_);
-    ahead_ = job;
-    startLoader(QThread::create([job, cache] {
+    preparing_ = job;
+    const bool cache = ModelCache::enabled();
+    // Read one neighbour at a time. Reuse disk hits for any format. Only proactively parse
+    // local STEP files, avoiding implicit reads of external textures or materials.
+    QThread* thread = QThread::create([job, cache] {
         try {
             if (cache) job->model = ModelCache::load(job->path, int(job->quality));
-            if (!job->model && !job->progress->cancel) {
+            const QString ext = QFileInfo(job->path).suffix().toLower();
+            if (!job->model && !job->progress->cancel && (ext == "stp" || ext == "step") &&
+                job->size > 0 && job->size <= 128 * 1024 * 1024) {
                 const auto lock = lockReading(*job->progress);
                 if (!job->progress->cancel) {
                     job->model = loadModelFile(job->path.toUtf8().toStdString(), job->quality, job->progress.get());
@@ -1219,10 +1288,20 @@ void MainWindow::prepareNeighbour() {
                 }
             }
         } catch (...) {
-            // A failed prediction is silent. Opening the file normally will report any errors.
+            // Foreground opening will retry and report errors.
         }
         job->ready.release();
-    }), true);
+    });
+    connect(thread, &QThread::finished, this, [this, job] {
+        if (preparing_ != job) return;  // cancelled or taken over by the foreground loader
+        preparing_.reset();
+        if (job->model) {
+            browseCache_[job->path] = job;
+            trimBrowseCache();
+        }
+        prepareNeighbour();
+    });
+    startLoader(thread, true);
 }
 
 void MainWindow::loadBackgrounds() {
@@ -1300,7 +1379,6 @@ void MainWindow::onBackgroundLoaded(std::shared_ptr<Model> model, const QString&
         if (!viewport_->hasModel()) viewport_->fitToView();  // nothing else open: show the background parts
     }
     if (!refJobs_.empty()) return;
-    if (!loading_ && model_ && !ahead_) browseTimer_.start();
     ModelCache::keepBackgrounds(backgroundPartPaths(), refQuality_);
     if (!model || loading_) return;
     const int count = int(refModels_.size());
@@ -1498,7 +1576,9 @@ QString MainWindow::shownName(const QString& path) const {
     return QFileInfo(path).fileName();
 }
 
-void MainWindow::openFile(const QString& path, int browseStep) {
+void MainWindow::openFile(const QString& input, int browseStep) {
+    // Explorer supplies native separators. Use one absolute spelling for cache lookups and arrow keys.
+    const QString path = QFileInfo(input).absoluteFilePath();
     if (loading_) {  // one file at a time: say so instead of ignoring the request
         setStatus(tx("Still loading %1 - please wait until it has finished.").arg(QFileInfo(currentFile_).fileName()));
         return;
@@ -1533,6 +1613,7 @@ void MainWindow::openFile(const QString& path, int browseStep) {
         startTime_ = fi.lastModified();
     }
     loading_ = true;
+    pendingSteps_ = 0;
     browseStep_ = browseStep;
     loadKeepsCamera_ = browseStep != 0 && keepCameraBrowse_;
     browseFrom_.clear();  // set again only if this file fails
@@ -1557,12 +1638,20 @@ void MainWindow::openFile(const QString& path, int browseStep) {
     keepViewNext_ = false;
     loadingQuality_ = quality;
     std::shared_ptr<BrowseModel> prepared;
-    if (browseStep && back_ && back_->matches(path, startSize_, startTime_, quality))
-        prepared = std::move(back_);
-    else if (browseStep && ahead_ && ahead_->matches(path, startSize_, startTime_, quality))
-        prepared = std::move(ahead_);
-    cancelNeighbour();
-    back_.reset();
+    if (!browseStep) {
+        clearBrowseCache();
+    } else {
+        browseTimer_.stop();
+        browseQueue_.clear();
+        const auto it = browseCache_.find(path);
+        if (it != browseCache_.end()) {
+            if (it->second->matches(path, startSize_, startTime_, quality)) prepared = it->second;
+            browseCache_.erase(it);
+        }
+        if (!prepared && preparing_ && preparing_->matches(path, startSize_, startTime_, quality))
+            prepared = std::move(preparing_);
+        if (!prepared) cancelNeighbour();  // let the user's chosen file take the reader lock first
+    }
     progress_ = prepared ? prepared->progress : std::make_shared<LoadProgress>();
     const std::shared_ptr<LoadProgress> progress = progress_;
     loadClock_.restart();
@@ -1661,10 +1750,12 @@ void MainWindow::onLoaded(std::shared_ptr<Model> model, const QString& path, con
         QMessageBox::warning(this, "CADscout", error);
         return;
     }
-    if (browseStep_ && model_ && smallStep(previousFile_, loadedSize_)) {
-        back_ = std::make_shared<BrowseModel>(previousFile_, loadedSize_, loadedTime_, shownQuality_);
-        back_->model = model_;
-        back_->ready.release();
+    if (browseStep_ && model_ && previousZipEntry_.isEmpty() && shownQuality_ == loadingQuality_) {
+        const QString previous = QFileInfo(previousFile_).absoluteFilePath();
+        auto back = std::make_shared<BrowseModel>(previous, loadedSize_, loadedTime_, shownQuality_);
+        back->model = model_;
+        back->ready.release();
+        browseCache_[previous] = back;
     }
     shownQuality_ = loadingQuality_;
     model_ = model;
@@ -1711,6 +1802,7 @@ void MainWindow::onLoaded(std::shared_ptr<Model> model, const QString& path, con
     if (!infoPanel_->hasContent()) infoTab_->setChecked(false);
     layoutOverlays();
 
+    if (pendingSteps_) browseFolder(std::exchange(pendingSteps_, 0));
     if (hasClick_) QTimer::singleShot(200, this, [this] { viewport_->selectAt(clickPoint_); });
 
     if (!screenshotPath_.isEmpty()) {

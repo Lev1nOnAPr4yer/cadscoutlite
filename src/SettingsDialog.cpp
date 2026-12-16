@@ -349,7 +349,7 @@ void SettingsDialog::addWide(int category, const QString& description, QWidget* 
 void SettingsDialog::buildGeneralItems(int cat) {
     arrows_ = new FlatCheckBox(tx("Left / Right arrow keys open the previous / next model in the same folder"));
     arrows_->setChecked(QSettings().value("browse/arrowKeys", true).toBool());
-    addItem(cat, tx("Browse files"), tx("When enabled, CADscout can prepare the next local STEP file in memory for faster browsing."), arrows_);
+    addItem(cat, tx("Browse files"), tx("Prepare up to three nearby files on each side in memory for faster browsing."), arrows_);
 
     keepCamera_ = new FlatCheckBox(tx("Keep the camera angle when the arrow keys open another file"));
     keepCamera_->setChecked(QSettings().value("browse/keepCamera", true).toBool());
@@ -534,26 +534,22 @@ void SettingsDialog::buildMeshItems(int cat, int quality) {
 }
 
 void SettingsDialog::buildCacheItems(int cat) {
-    cacheOn_ = new FlatCheckBox(tx("Remember big models so they open faster next time"));
+    cacheOn_ = new FlatCheckBox(tx("Remember models so they open faster next time"));
     cacheOn_->setChecked(ModelCache::enabled());
     addItem(cat, tx("Remember models"),
-            tx("Models that take a while to load are saved in a folder of this app on your computer. "
-            "When you open the same, unchanged file again it opens in a moment. The saved data never leaves your "
-            "computer, and it is deleted when you uninstall the app."),
+            tx("Keep models on this computer across restarts and compatible updates. "
+               "The separate browsing cache in memory also works when this is off."),
             cacheOn_);
 
     cacheMin_ = new ModernComboBox;
-    const double times[] = {1, 2, 3, 5, 10, 20, 30};
-    for (double t : times) cacheMin_->addItem(t == 1 ? tx("1 second") : plural(qlonglong(t), "1 second", "%1 seconds"), t);
-    const double minNow = ModelCache::minLoadSeconds();
-    int minIndex = 0;
-    for (int i = 0; i < 7; ++i)
-        if (times[i] <= minNow) minIndex = i;
-    cacheMin_->setCurrentIndex(minIndex);
+    cacheMin_->addItem(tx("All models"), 0.0);
+    for (int seconds : {1, 2, 3, 5, 10, 20, 30})
+        cacheMin_->addItem(plural(seconds, "1 second", "%1 seconds"), double(seconds));
+    cacheMin_->setCurrentIndex(std::max(0, cacheMin_->findData(ModelCache::minLoadSeconds())));
     cacheMin_->setFixedWidth(220);
     addItem(cat, tx("Minimum load time"),
-            tx("A model is only saved when opening it took at least this long. Models that open faster are not worth "
-            "saving, and leaving them out keeps the saved data small."),
+            tx("Choose All models to remember even files that open in under a second, "
+               "or set a minimum load time to save disk space."),
             cacheMin_);
 
     cacheLimit_ = new ModernComboBox;
@@ -889,7 +885,7 @@ bool SettingsDialog::cacheEnabled() const { return cacheOn_ ? cacheOn_->isChecke
 
 int SettingsDialog::cacheLimitMegabytes() const { return cacheLimit_ ? cacheLimit_->currentData().toInt() : 2048; }
 
-double SettingsDialog::cacheMinSeconds() const { return cacheMin_ ? cacheMin_->currentData().toDouble() : 3.0; }
+double SettingsDialog::cacheMinSeconds() const { return cacheMin_ ? cacheMin_->currentData().toDouble() : ModelCache::kDefaultMinLoadSeconds; }
 
 PlateSettings SettingsDialog::plateSettings() const {
     PlateSettings p;

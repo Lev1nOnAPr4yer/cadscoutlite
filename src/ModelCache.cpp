@@ -28,10 +28,6 @@
 #include <windows.h>
 #include <appmodel.h>
 
-#ifndef CADSCOUT_VERSION
-#define CADSCOUT_VERSION "dev"
-#endif
-
 namespace ModelCache {
 namespace {
 
@@ -53,7 +49,9 @@ QString backgroundFolder() {
 // One save at a time: the open file and the background parts are loaded on different threads.
 std::mutex g_saving;
 
-// File name of the entry for this file: <app version>_<hash of path, size, modification time and quality>.cache
+// Keep the namespace used by the first compatible release, including its existing files.
+// Change this only when geometry processing or the stored data becomes incompatible.
+constexpr auto kCacheGeneration = "0.12.0";
 QString entryName(const QString& path, int quality) {
     const QFileInfo info(path);
     const QString key = QString("%1|%2|%3|%4")
@@ -62,7 +60,7 @@ QString entryName(const QString& path, int quality) {
                             .arg(info.lastModified().toMSecsSinceEpoch())
                             .arg(quality);
     const QString hash = QString::fromLatin1(QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha1).toHex());
-    return QString("%1_%2.cache").arg(CADSCOUT_VERSION, hash);
+    return QString("%1_%2.cache").arg(kCacheGeneration, hash);
 }
 
 class Writer {
@@ -351,8 +349,7 @@ void store(const QString& path, int quality, const Model& model, int limitMb, do
     const QString file = dir + "/" + entryName(path, quality);
     if (!writeEntry(file, model)) return;
 
-    // Keep the cache small: entries of other app versions go first, then the least recently used until it fits.
-    const QString prefix = QString("%1_").arg(CADSCOUT_VERSION);
+    // Count all generations toward the same budget. Evict only when over the limit.
     QFileInfoList entries = QDir(dir).entryInfoList({"*.cache", "*.tmp"}, QDir::Files, QDir::Time);  // newest first
     qint64 total = 0;
     const QDateTime staleBefore = QDateTime::currentDateTime().addSecs(-15 * 60);
@@ -360,16 +357,14 @@ void store(const QString& path, int quality, const Model& model, int limitMb, do
         if (e.suffix() == "tmp") {
             // Left behind by a program that was closed while saving. A recent one may still be written by another window.
             if (e.lastModified() < staleBefore) QFile::remove(e.absoluteFilePath());
-        } else if (!e.fileName().startsWith(prefix)) {
-            QFile::remove(e.absoluteFilePath());
         } else {
             total += e.size();
         }
     }
     const qint64 limit = qint64(std::max(limitMb, 100)) * 1024 * 1024;
-    for (int i = int(entries.size()) - 1; i >= 0 && total > limit; --i) {  // oldest last
+    for (int i = int(entries.size()) - 1; i >= 0 && total > limit; --i) {  // oldest first
         const QFileInfo& e = entries[i];
-        if (!e.fileName().startsWith(prefix) || e.suffix() == "tmp" || e.absoluteFilePath() == file) continue;
+        if (e.suffix() == "tmp" || e.absoluteFilePath() == file) continue;
         if (QFile::remove(e.absoluteFilePath())) total -= e.size();
     }
 }
@@ -382,6 +377,7 @@ qint64 sizeBytes() {
 }
 
 void clear() {
+    const std::lock_guard<std::mutex> lock(g_saving);
     for (const QString& dir : {folder(), backgroundFolder()})
         for (const QFileInfo& e : QDir(dir).entryInfoList(QDir::Files)) QFile::remove(e.absoluteFilePath());
 }

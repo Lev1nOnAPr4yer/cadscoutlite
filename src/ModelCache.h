@@ -4,19 +4,19 @@
 #include <memory>
 #include "StepLoader.h"
 
-// Remembers big models that took a while to load, so opening the same file again is quick.
+// Remembers finished models, so opening the same file again is quick.
 //
 // The cache holds the finished result (triangles, edge lines, part tree), not a copy of the model file. An entry is only used
-// while the file is unchanged (same path, size and modification time), the quality setting is the same and the app version is
-// the same. Only slow loads are stored, the total size is limited, and the entries used longest ago are deleted first.
+// while the file is unchanged (same path, size and modification time), the quality setting is the same and the cache format is
+// compatible. The total size is limited, and the entries used longest ago are deleted first.
 // It lives in the app's own local data folder and never leaves the PC.
 namespace ModelCache {
 
-constexpr double kDefaultMinLoadSeconds = 1.0;  // cache typical folder browsing loads
+constexpr double kDefaultMinLoadSeconds = 0.0;  // remember even quick loads by default
 
 bool enabled();         // QSettings cache/enabled, on by default
 int limitMegabytes();   // QSettings cache/limitMb, 2048 by default
-double minLoadSeconds();  // QSettings cache/minSeconds, 1 by default: only loads at least this slow are stored
+double minLoadSeconds();  // QSettings cache/minSeconds, 0 by default: all loads qualify
 void setEnabled(bool on);
 void setLimitMegabytes(int mb);
 void setMinLoadSeconds(double seconds);

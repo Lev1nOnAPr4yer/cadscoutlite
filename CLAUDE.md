@@ -101,16 +101,16 @@ GitHub release `latest` ("Latest build") with `CADscout-<version>-windows.zip`. 
 - Current version: see `vcpkg.json`.
 
 ## Notes
-- Model cache (both apps, `src/ModelCache.*`, Settings page "Cache"): loads that took at least the "Minimum load time" (1-30 s,
-  default 1 s, `cache/minSeconds`) are saved as finished models
+- Model cache (both apps, `src/ModelCache.*`, Settings page "Cache"): loads that took at least the "Minimum load time" (0-30 s,
+  default 0 s, `cache/minSeconds`) are saved as finished models
   (triangles, edges, tree) in `%LOCALAPPDATA%\CADscout\<app>\cache\models`, key = path + size + modification time + quality +
-  app version (entries of other versions are deleted), default limit 2 GB (500 MB / 1 GB / 2 GB / 5 GB, QSettings `cache/enabled`,
+  cache generation (preserved across compatible updates), default limit 2 GB (500 MB / 1 GB / 2 GB / 5 GB, QSettings `cache/enabled`,
   `cache/limitMb`), least recently used deleted first, the newest entry is always kept. Measured: 24 MB STEP -> 25 MB entry,
   56 MB -> 62 MB, 94 MB -> 147 MB; reopening takes about 0.01 s plus drawing. The status bar says "(from cache)". "Open cache folder" (`ModelCache::openFolder`)
   looks up the folder's real place first (`GetFinalPathNameByHandleW`, backup: `%LOCALAPPDATA%\Packages\<family>\LocalCache\Local\...`
   via `GetCurrentPackageFamilyName`), because in the Store package Windows redirects AppData and Explorer cannot see the path
   the app uses. Not yet tested inside the package. If `Model` or
-  the stored layout changes, change the magic (now `CSC4`) in `ModelCache.cpp`.
+  the stored layout changes, change the cache generation (`kCacheGeneration`) and magic (now `CSC4`) in `ModelCache.cpp`.
 - Project information panel (both apps; `InfoPanel`, `InfoSection.h`, built in `read3mf`/`describeProject` in `ExtraFormats.cpp`): a
   small tab at the top right of the view (key I, Esc closes) opens a side panel with the 3MF's own information in foldable sections:
   Project (application, dates, title, designer, ...), Printer, Print profile (from `project_settings.config`), Filaments (type,
@@ -183,6 +183,7 @@ GitHub release `latest` ("Latest build") with `CADscout-<version>-windows.zip`. 
 - Folder browsing (`MainWindow.cpp`): Left/Right arrow keys open the previous/next model file of the current
   file's folder (`browseFolder`, natural name order, wraps around; QSettings `browse/arrowKeys`, default on, switch in Settings >
   General); a small arrow right of Open lists the last 8 files (`recentFiles`, `showRecentMenu`, deleted files are dropped);
+  the separate memory cache prepares up to three neighbouring models on either side (512 MiB geometry budget);
   the window size/position is remembered (`window/geometry`, saved in `closeEvent`); the status bar ends with the model size
   "W x D x H" (unit "mm" only for stp/step/igs/iges/brep/3mf/stl). A clicked part shows its own size instead
   (`partSizeText`); files with several print plates show no overall size, because the box around all plates belongs to no part.
@@ -270,8 +271,7 @@ GitHub release `latest` ("Latest build") with `CADscout-<version>-windows.zip`. 
      wins) and starts one thread per new part (`startBackgroundLoad`); a mesh quality change reads all again (`refQuality_`).
      Background parts are ALWAYS cached (user request: load as fast as possible): `ModelCache::loadBackground` /
      `storeBackground` use their own folder `...\cache\background` with no minimum load time, no size limit, also when the cache
-     is switched off; `keepBackgrounds` deletes entries of parts no longer listed (or outdated files / other app versions, so
-     after an update each part is read from its file once). Clear in Settings > Cache clears them too. Cached models (open
+     is switched off; `keepBackgrounds` deletes entries of parts no longer listed (or outdated files / incompatible cache generations). Clear in Settings > Cache clears them too. Cached models (open
      file and background parts) are read without the read lock, so they load in parallel; only real file reads go one after
      the other (`lockReading`, a mutex in `MainWindow.cpp`, because the CAD readers keep global settings); cache saves share
      one mutex (`g_saving`). `Viewport::setBackgroundModels` keeps one `RefMesh` (own GPU buffers) per model and reuses the

@@ -82,14 +82,6 @@ out vec4 fragColor;
 void main() { fragColor = vec4(mix(uTop, uBottom, clamp(vT, 0.0, 1.0)), 1.0); }
 )";
 
-// A textured quad can scale into the multisampled window, unlike a framebuffer blit.
-const char* kPreviewFrag = R"(#version 330 core
-uniform sampler2D uScene;
-uniform vec2 uSize;
-out vec4 fragColor;
-void main() { fragColor = texture(uScene, gl_FragCoord.xy / uSize); }
-)";
-
 // Combines the pictures of up to 7 see-through parts point by point: sorted by depth, farthest first, each laid over
 // the ones behind it. The pictures hold premultiplied colour, so the result is laid over the scene with (1, 1 - alpha).
 const char* kGlassFrag = R"(#version 330 core
@@ -144,15 +136,11 @@ QQuaternion isoOrientation() {
 
 Viewport::Viewport(QWidget* parent) : QOpenGLWidget(parent), orientation_(isoOrientation()) {
     setFocusPolicy(Qt::StrongFocus);
-    motionTimer_.setSingleShot(true);
-    motionTimer_.setInterval(140);
-    connect(&motionTimer_, &QTimer::timeout, this, [this] { update(); });
     viewAnim_.setStartValue(0.0);
     viewAnim_.setEndValue(1.0);
     viewAnim_.setDuration(350);
     viewAnim_.setEasingCurve(QEasingCurve::InOutCubic);
     connect(&viewAnim_, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) {
-        motionTimer_.start();
         const float t = v.toFloat();
         orientation_ = QQuaternion::slerp(animFromQ_, animToQ_, t).normalized();
         target_ = animFromT_ + (animToT_ - animFromT_) * t;
@@ -169,7 +157,6 @@ Viewport::~Viewport() {
     refs_.clear();
     releasePlateGpu();
     pickFbo_.reset();
-    preview_.reset();
     glassDepth_.reset();
     releaseGlassLayers();
     if (capVao_.isCreated()) capVao_.destroy();
@@ -208,7 +195,6 @@ void Viewport::initializeGL() {
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), reinterpret_cast<void*>(3 * sizeof(float)));
     capVao_.release();
     capVbo_.release();
-    previewOk_ = build(previewProg_, kBgVert, kPreviewFrag);
     glassProgOk_ = build(glassProg_, kBgVert, kGlassFrag);  // without it, see-through parts use the simpler way
 
     if (pendingUpload_) uploadModel();
@@ -395,7 +381,6 @@ void Viewport::releaseGlassLayers() {
         if (l.depth) glDeleteTextures(1, &l.depth);
     }
     glassLayers_.clear();
-    glassLayerSize_ = {};
     glassScratch_.reset();
     glassScratchSamples_ = -1;
 }
@@ -1081,56 +1066,8 @@ void Viewport::drawEdges(EdgeSet set) {
     edgeVao_.release();
 }
 
-// Large views with several transparent backgrounds are dominated by per-pixel work.
-// While navigating, keep all parts and their depth ordering but limit the pixel count.
-// Picking, exports and the first repaint after motion stops always use full resolution.
-bool Viewport::renderMotionPreview() {
-    if (!motionTimer_.isActive() || !previewOk_ || !refShown() || refs_.size() < 3) return false;
-    if (std::count_if(refs_.begin(), refs_.end(), [this](const auto& r) { return refAlpha(*r) < 0.995f; }) < 3)
-        return false;
-    GLint vp[4];
-    glGetIntegerv(GL_VIEWPORT, vp);
-    const double pixels = double(vp[2]) * vp[3];
-    if (pixels < 1800000 || vp[0] || vp[1]) return false;
-    const QSize full(vp[2], vp[3]);
-    const QSize size = full * std::sqrt(1300000. / pixels);
-    GLint target;
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &target);
-    if (!preview_ || preview_->size() != size) {
-        preview_ = std::make_unique<QOpenGLFramebufferObject>(size, QOpenGLFramebufferObject::CombinedDepthStencil);
-        glBindTexture(GL_TEXTURE_2D, preview_->texture());
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glBindTexture(GL_TEXTURE_2D, 0);
-    }
-    if (!preview_->isValid() || !preview_->bind()) {
-        glBindFramebuffer(GL_FRAMEBUFFER, GLuint(target));
-        previewOk_ = false;
-        return false;
-    }
-    glViewport(0, 0, size.width(), size.height());
-    renderScene(full);
-    glBindFramebuffer(GL_FRAMEBUFFER, GLuint(target));
-    glViewport(0, 0, full.width(), full.height());
-    glDisable(GL_DEPTH_TEST);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, preview_->texture());
-    previewProg_.bind();
-    previewProg_.setUniformValue("uScene", 0);
-    previewProg_.setUniformValue("uSize", float(full.width()), float(full.height()));
-    bgVao_.bind();
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    bgVao_.release();
-    previewProg_.release();
-    glBindTexture(GL_TEXTURE_2D, 0);
-    glEnable(GL_DEPTH_TEST);
-    return true;
-}
-
 void Viewport::paintGL() {
-    if (!renderMotionPreview()) renderScene();
+    renderScene();
     if (probeShown_) {
         // The probed point: a small blue dot with a white ring, drawn over the model.
         const QVector3D ndc = (projMatrix() * viewMatrix()).map(probe_);
@@ -1162,7 +1099,7 @@ void Viewport::paintGL() {
     }
 }
 
-void Viewport::renderScene(QSize layerSize) {
+void Viewport::renderScene() {
     if (pendingUpload_) uploadModel();
     if (refPendingUpload_) uploadRef();
     if (platesDirty_) uploadPlates();
@@ -1449,14 +1386,8 @@ void Viewport::renderScene(QSize layerSize) {
         auto layered = [&]() -> bool {
             if (!glassProgOk_ || glassLayersFailed_) return false;
             const size_t n = std::min(glass.size(), size_t(7));
-            // The preview uses the lower left of the same layer textures, avoiding reallocations
-            // when the camera stops. Single-sample passes can draw straight into each layer.
-            if (layerSize.isEmpty()) layerSize = need;
-            if (glassLayerSize_ != layerSize) {
+            if (!glassScratch_ || glassScratch_->size() != need || glassScratchSamples_ != samples) {
                 releaseGlassLayers();
-                glassLayerSize_ = layerSize;
-            }
-            if (samples && (!glassScratch_ || glassScratchSamples_ != samples)) {
                 QOpenGLFramebufferObjectFormat f;
                 f.setAttachment(QOpenGLFramebufferObject::CombinedDepthStencil);
                 f.setSamples(samples);
@@ -1464,18 +1395,18 @@ void Viewport::renderScene(QSize layerSize) {
                 glassScratchSamples_ = samples;
                 glBindFramebuffer(GL_FRAMEBUFFER, GLuint(target));
             }
-            if (samples && !glassScratch_->isValid()) return false;
+            if (!glassScratch_->isValid()) return false;
             while (glGetError() != GL_NO_ERROR) {}
             while (glassLayers_.size() < n) {
                 GlassLayer l;
                 glGenTextures(1, &l.color);
                 glBindTexture(GL_TEXTURE_2D, l.color);
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, layerSize.width(), layerSize.height(), 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, need.width(), need.height(), 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
                 glGenTextures(1, &l.depth);
                 glBindTexture(GL_TEXTURE_2D, l.depth);
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, layerSize.width(), layerSize.height(), 0, GL_DEPTH_STENCIL,
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, need.width(), need.height(), 0, GL_DEPTH_STENCIL,
                              GL_UNSIGNED_INT_24_8, nullptr);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -1494,6 +1425,7 @@ void Viewport::renderScene(QSize layerSize) {
                     return false;
                 }
             }
+            const GLuint scratch = glassScratch_->handle();
             glEnable(GL_BLEND);
             glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
             std::array<std::array<int, 4>, 7> rects{};
@@ -1511,7 +1443,6 @@ void Viewport::renderScene(QSize layerSize) {
                 all = {std::min(all[0], r[0]), std::min(all[1], r[1]), std::max(all[2], r[2]), std::max(all[3], r[3])};
                 if (r[0] >= r[2]) continue;
                 glScissor(r[0], r[1], r[2] - r[0], r[3] - r[1]);
-                const GLuint scratch = samples ? glassScratch_->handle() : glassLayers_[k].fbo;
                 auto copyArea = [&](GLuint from, GLuint to, GLbitfield what) {
                     glBindFramebuffer(GL_READ_FRAMEBUFFER, from);
                     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to);
@@ -1525,7 +1456,6 @@ void Viewport::renderScene(QSize layerSize) {
                     copyArea(GLuint(target), scratch, GL_DEPTH_BUFFER_BIT);  // the solid parts' depth, without other glass
                     drawItem(glass[i], true, last - first == 1);
                 }
-                if (!samples) continue;
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, scratch);
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, glassLayers_[k].fbo);
                 glBlitFramebuffer(r[0], r[1], r[2], r[3], r[0], r[1], r[2], r[3], GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT,
@@ -1822,7 +1752,6 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
             return;  // the next move continues in the new mode, without a jump
         }
     }
-    motionTimer_.start();
     const QPoint prev = last_;
     const QPoint d = e->pos() - last_;
     last_ = e->pos();
@@ -1914,7 +1843,6 @@ void Viewport::wheelEvent(QWheelEvent* e) {
         wheelPoint_ = p;
         wheelValid_ = true;
     }
-    motionTimer_.start();
     wheelTimer_.restart();
     scaleAbout(p, std::pow(0.88f, steps));
     e->accept();

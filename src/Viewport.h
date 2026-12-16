@@ -8,7 +8,6 @@
 #include <QOpenGLVertexArrayObject>
 #include <QOpenGLWidget>
 #include <QElapsedTimer>
-#include <QTimer>
 #include <QPoint>
 #include <QQuaternion>
 #include <QVector2D>
@@ -112,12 +111,7 @@ private:
         QVector3D color;
     };
 
-    bool renderMotionPreview();
-    QTimer motionTimer_;
-    std::unique_ptr<QOpenGLFramebufferObject> preview_;
-    QOpenGLShaderProgram previewProg_;
-    bool previewOk_ = false;
-    void renderScene(QSize layerSize = {});  // everything paintGL draws, into the framebuffer that is currently bound
+    void renderScene();  // everything paintGL draws, into the framebuffer that is currently bound
     void uploadModel();
     void releaseGpu();
     // Puts a model's triangle batches and edge lines on the graphics card.
@@ -223,7 +217,6 @@ private:
         unsigned fbo = 0, color = 0, depth = 0;
     };
     std::vector<GlassLayer> glassLayers_;
-    QSize glassLayerSize_;
     std::unique_ptr<QOpenGLFramebufferObject> glassScratch_;  // a part is drawn here, then copied into its layer
     int glassScratchSamples_ = -1;
     bool glassLayersFailed_ = false;  // the graphics driver refused: the simpler way (one order per part) is used

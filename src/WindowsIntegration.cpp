@@ -235,8 +235,10 @@ bool localFile(const QString& path) {
     const std::wstring name = QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()).toStdWString();
     if (name.size() < 3 || name[1] != L':' || GetDriveTypeW(name.substr(0, 3).c_str()) != DRIVE_FIXED) return false;
     const DWORD flags = GetFileAttributesW(name.c_str());
-    return flags != INVALID_FILE_ATTRIBUTES && !(flags & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_REPARSE_POINT |
-                                                          FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS));
+    // Synced files can be reparse points even when completely local. Avoid recalling placeholders.
+    return flags != INVALID_FILE_ATTRIBUTES && !(flags & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_DIRECTORY |
+                                                          FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS))
+           && !QFileInfo(path).isSymLink();
 }
 
 void apply(bool explorerMenu, bool startMenu) {

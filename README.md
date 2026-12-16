@@ -10,16 +10,16 @@ Every push to `main` is built on GitHub (`.github/workflows/build.yml`). Downloa
 [Releases](../../releases) ("Latest build"), or from the **Artifacts** of the newest run in the Actions tab, unpack it
 anywhere and run `CADscout.exe` (no installer; the zip holds every DLL it needs).
 
-### Upgrading from the previous edition
+### Updating CADscout
 
-Close the old viewer. Unpack the entire new folder separately and run `CADscout.exe` once **before**
-uninstalling the old version. An empty profile imports your settings, including background parts and
-their opacity. Check them and close the new viewer. Now you can uninstall the old copy from its own
-Settings > General, then reopen CADscout to restore the Explorer menu. Windows may ask you to choose
-the new executable as your default viewer. The model cache rebuilds automatically.
+If your program is already named `CADscout.exe`, close all its windows and replace the old program
+folder with the complete newly extracted folder. Keep your models outside that folder. **Do not use
+Uninstall to update.** Uninstall clears your settings, background list and caches.
 
-Keep the two folders separate. The old uninstaller deletes the DLLs listed in its own folder.
-Under Program Files, Windows may require administrator approval to remove leftover files.
+If your previous edition has a different executable name, put the new folder **beside** the old one.
+Run `CADscout.exe` once so an empty profile imports the old settings. Check the background parts and
+their opacity, then close the new viewer. Now you can uninstall the old edition from its own Settings >
+General. Reopen CADscout to restore the Explorer menu and select it as your default viewer if prompted.
 
 ## What CADscout does
 
@@ -33,24 +33,24 @@ Under Program Files, Windows may require administrator approval to remove leftov
 - **Compare versions:** the Left/Right arrow keys keep the camera angle when they open the next file, and
   **background parts** (a list in Settings > Background Part, or "Add as Background Part" in the file name menu) stay in
   the view whatever file is open, at a shared opacity or one per part, with or without their edge lines; the B key
-  shows or hides them. They are always kept in the
-  cache, so they appear quickly at every start. On large displays with at least three transparent
-  backgrounds, the view temporarily uses fewer pixels during navigation. It sharpens when motion stops.
-  Snapshots keep full quality.
+  shows or hides them. Background parts have their own disk cache. Orbiting, panning and zooming keep
+  the same resolution as the still view.
 - **Feels installed:** "View with CADscout" in Explorer's right-click menu (on Windows 11 under "Show more options"), a
   Start menu entry that Windows search finds, and the proper name in "Open with" (each can be switched off in
   Settings > General). Settings > General > Uninstall removes the program and everything it saved.
-- **Fast:** STEP files are repaired on all processor cores, and models that took a while to load are kept in a cache,
-  so opening them again is almost instant.
+- **Disk cache:** compatible updates reuse saved models. Once the size limit is exceeded, the oldest
+  unused entries go first. In Settings > Cache, choose **All models** under Minimum load time to include
+  quick loads. Existing minimums are preserved when you update.
 - **Parts:** click a part to see its name and size; right-click to hide it, show only it or make it transparent.
 - **Sizes:** the model's size (W × D × H) in the status bar, in mm or inches.
 - **Snapshot:** Ctrl+C copies the view as a sharp picture with a transparent background.
 - **Follows your work:** the file reloads by itself when it is saved again (F5 to reload by hand), keeping the camera
   and the hidden or transparent parts.
-- **Browse:** Left and Right open the previous or next model in the folder. For local STEP files up to
-  64 MiB, CADscout can prepare one file ahead and keep the previous model in memory. Turning off arrow-key
-  browsing in Settings > General also turns off preloading. You can also use recent files, open a second
-  window (Ctrl+N), or drag and drop a file.
+- **Browse:** Left and Right open the previous or next model in the folder. CADscout prepares up to
+  three neighbours on each side, closest first. It reuses cached models and can read local STEP files
+  up to 128 MiB in advance. The separate memory cache budgets 512 MiB for geometry. You may still see a
+  load if you move faster than the reader. Turning off arrow-key browsing in Settings > General also
+  turns off preloading. You can also use recent files, open a second window (Ctrl+N), or drag and drop a file.
 - **3D printing projects:** for 3MF files a side panel (key I) shows the printer, print profile, filaments, plates,
   objects and the slicing result.
 

@@ -126,7 +126,13 @@ private:
     void stopLoaders();
     std::vector<QPointer<QThread>> loaders_;  // include cache writers still finishing after a quick switch
     struct BrowseModel;
-    std::shared_ptr<BrowseModel> ahead_, back_;
+    std::map<QString, std::shared_ptr<BrowseModel>> browseCache_;
+    std::shared_ptr<BrowseModel> preparing_;
+    QStringList neighbours_, browseQueue_;
+    void refreshNeighbours();
+    void trimBrowseCache();
+    void clearBrowseCache();
+    int pendingSteps_ = 0;
     QTimer browseTimer_;
     void prepareNeighbour();
     void cancelNeighbour();
