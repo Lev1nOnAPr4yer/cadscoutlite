@@ -110,10 +110,10 @@ jobs:
           }
           $test = New-Item -ItemType Directory -Path "build/update test"
           $refs = "${env:ProgramFiles(x86)}\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8"
-          & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /main:Test /platform:x64 "/lib:$refs" /reference:System.IO.Compression.dll /reference:System.Runtime.Serialization.dll /reference:System.Xml.dll "/out:$test\CADscoutUpdate.exe" updater/Update.cs updater/Test.cs
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & "$test\CADscoutUpdate.exe" "build/CADscout-$env:VERSION-windows.zip"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /main:Test /platform:x64 "/lib:$refs" /reference:System.IO.Compression.dll /reference:System.Runtime.Serialization.dll /reference:System.Xml.dll "/out:$test\CADscoutUpdate.exe" updater\Update.cs updater\Test.cs 2>&1 | Tee-Object -Variable output
+          if ($LASTEXITCODE) { Write-Host "::error::$output"; exit 1 }
+          & "$test\CADscoutUpdate.exe" "build\CADscout-$env:VERSION-windows.zip" 2>&1 | Tee-Object -Variable output
+          if ($LASTEXITCODE) { Write-Host "::error::$output"; exit 1 }
 
       - name: Upload the zip (Actions > this run > Artifacts)
         uses: actions/upload-artifact@v4

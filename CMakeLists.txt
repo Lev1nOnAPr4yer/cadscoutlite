@@ -76,8 +76,12 @@ endif()
 # Windows ships the .NET Framework compiler and runtime. A separate process can
 # replace the viewer and all of its native DLLs after they have been unloaded.
 file(TO_CMAKE_PATH "$ENV{SystemRoot}/Microsoft.NET/Framework64/v4.0.30319/csc.exe" UPDATE_COMPILER)
-file(TO_CMAKE_PATH "$ENV{ProgramFiles\(x86\)}/Reference Assemblies/Microsoft/Framework/.NETFramework/v4.8" UPDATE_REFERENCES)
+set(UPDATE_REFERENCES "$ENV{ProgramFiles\(x86\)}\\Reference Assemblies\\Microsoft\\Framework\\.NETFramework\\v4.8")
 set(UPDATE_EXE "${CMAKE_BINARY_DIR}/CADscoutUpdate.exe")
+# Framework csc treats forward slashes inside paths as compiler switches.
+file(TO_NATIVE_PATH "${UPDATE_EXE}" UPDATE_OUTPUT)
+file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}/UpdateVersion.cs" UPDATE_VERSION_SOURCE)
+file(TO_NATIVE_PATH "${CMAKE_SOURCE_DIR}/resources/app.ico" UPDATE_ICON)
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/UpdateVersion.cs"
      CONTENT [=[[assembly: System.Reflection.AssemblyVersion("@CADSCOUT_VERSION@.0")]
 ]=] @ONLY)
@@ -85,9 +89,10 @@ add_custom_command(OUTPUT "${UPDATE_EXE}"
   COMMAND "${UPDATE_COMPILER}" /nologo /target:winexe /platform:x64 /optimize+
           "/lib:${UPDATE_REFERENCES}" /reference:System.IO.Compression.dll
           /reference:System.Runtime.Serialization.dll /reference:System.Xml.dll
-          "/out:${UPDATE_EXE}"
-          "${CMAKE_BINARY_DIR}/UpdateVersion.cs" "${CMAKE_SOURCE_DIR}/updater/Update.cs"
-  DEPENDS updater/Update.cs "${CMAKE_BINARY_DIR}/UpdateVersion.cs"
+          "/win32icon:${UPDATE_ICON}" "/out:${UPDATE_OUTPUT}"
+          "${UPDATE_VERSION_SOURCE}" Update.cs
+  WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/updater"
+  DEPENDS updater/Update.cs resources/app.ico "${CMAKE_BINARY_DIR}/UpdateVersion.cs"
   VERBATIM)
 add_custom_target(CADscoutUpdater DEPENDS "${UPDATE_EXE}")
 add_dependencies(CADscout CADscoutUpdater)
