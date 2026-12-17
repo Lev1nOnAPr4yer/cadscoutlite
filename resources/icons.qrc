@@ -26,6 +26,7 @@
     <file alias="eye-off.svg">icons/eye-off.svg</file>
     <file alias="target.svg">icons/target.svg</file>
     <file alias="layers-intersect.svg">icons/layers-intersect.svg</file>
+    <file alias="update.svg">icons/update.svg</file>
     <file alias="refresh.svg">icons/refresh.svg</file>
     <file alias="app-window.svg">icons/app-window.svg</file>
     <file alias="clipboard.svg">icons/clipboard.svg</file>

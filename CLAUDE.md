@@ -68,6 +68,14 @@ later runs minutes), builds `CADscout`, installs the `CADscout` component, uploa
 GitHub release `latest` ("Latest build") with `CADscout-<version>-windows.zip`. To update the libraries, change
 `VCPKG_COMMIT` (and regenerate `THIRD-PARTY-NOTICES.txt`).
 
+## Updates
+- Keep the stable GitHub release tag `latest` and the asset name `CADscout-<x.y.z>-windows.zip`. Bump
+  `vcpkg.json` before publishing changed code. The notice compares numeric versions, not commit dates.
+- `src/Updates.cpp` uses QSettings for the last available and notified versions. `updater/Update.cs` runs
+  separately from the viewer, verifies the digest and staged file list, and backs up the old files for rollback.
+  Update the allowed package filenames in the helper **before** shipping any new file type or subfolder.
+  CI tests the ZIP in an isolated folder before publishing.
+
 ## Name
 - The app is called **CADscout** (tagline "CAD & 3D print file viewer"). On first launch, `main.cpp` imports the previous viewer settings if the new profile is empty.
 - `README.md` describes the project for GitHub: keep its format list and build steps in sync when they change.
@@ -84,7 +92,7 @@ GitHub release `latest` ("Latest build") with `CADscout-<version>-windows.zip`. 
 
 ## Versions and git
 - The project is a git repository (branch `main`). `build/` and `vcpkg_installed/` are generated and ignored (`.gitignore`).
-- GitHub: private repository (remote `origin`). The GitHub CLI is installed
+- GitHub: public repository (remote `origin`). The GitHub CLI is installed
   (`C:\Program Files\GitHub CLI\gh.exe`) and logged in. **Push only when the user asks**; push tags too
   (`git push origin --tags`) after a release tag.
 - **No personal details in the repository**: commits use the anonymous identity `CADscout <noreply@cadscout.invalid>`

@@ -45,6 +45,7 @@
 #include <stdexcept>
 
 #include "AboutDialog.h"
+#include "Updates.h"
 #include "BackgroundParts.h"
 #include "ClipboardImage.h"
 #include "ExtraFormats.h"
@@ -521,6 +522,8 @@ MainWindow::MainWindow() {
     // Icon-only buttons: Open on the left; About and Settings go right, before the window controls.
     row->removeWidget(settingsBtn);
     row->removeWidget(aboutBtn);
+    auto* updateBtn = makeButton(tx("Update"), "update", tx("Update CADscout"));
+    Updates::attach(updateBtn);
     row->addWidget(aboutBtn);
     row->addWidget(settingsBtn);
     // Small arrow right of Open: recent files.
@@ -549,7 +552,7 @@ MainWindow::MainWindow() {
         showBarMenu(nameArrow_->mapToGlobal(QPoint(0, nameArrow_->height())));
         clearStuckHover(nameArrow_);
     });
-    for (QToolButton* b : {openBtn_, aboutBtn, settingsBtn}) {
+    for (QToolButton* b : {openBtn_, updateBtn, aboutBtn, settingsBtn}) {
         b->setText(QString());
         b->setToolButtonStyle(Qt::ToolButtonIconOnly);
         b->setFixedSize(46, 46);
@@ -591,12 +594,13 @@ void MainWindow::setBtnIcon(QToolButton* b, const QString& name) {
     iconButtons_.emplace_back(b, name);
     // Only this button's icon; refreshIcons redraws all of them when the theme changes.
     const QColor fg = dark_ ? QColor(0xe6, 0xe6, 0xe6) : QColor(0x22, 0x22, 0x22);
-    b->setIcon(tablerIcon(name, fg, Qt::white, 20, devicePixelRatioF()));
+    b->setIcon(tablerIcon(name, name == "update" ? QColor("#16a34a") : fg, Qt::white, 20, devicePixelRatioF()));
 }
 
 void MainWindow::refreshIcons() {
     const QColor fg = dark_ ? QColor(0xe6, 0xe6, 0xe6) : QColor(0x22, 0x22, 0x22);
-    for (auto& [b, name] : iconButtons_) b->setIcon(tablerIcon(name, fg, Qt::white, 20, devicePixelRatioF()));
+    for (auto& [b, name] : iconButtons_)
+        b->setIcon(tablerIcon(name, name == "update" ? QColor("#16a34a") : fg, Qt::white, 20, devicePixelRatioF()));
     if (treeBtn_) treeBtn_->setIcon(tablerIcon(treeBtn_->isChecked() ? "arrow-bar-left" : "arrow-bar-right", fg, fg, 18,
                                                devicePixelRatioF()));
     updateWindowControls();

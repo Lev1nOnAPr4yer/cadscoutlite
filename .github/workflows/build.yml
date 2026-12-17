@@ -94,6 +94,20 @@ jobs:
           if (-not (Test-Path build/package/CADscout/CADscout-files.txt)) { throw "Uninstall file list is missing" }
           Compress-Archive -Path build/package/CADscout -DestinationPath "build/CADscout-$version-windows.zip"
 
+      - name: Test the packaged updater and recovery after a failed replacement
+        shell: pwsh
+        run: |
+          $helper = Resolve-Path 'build/package/CADscout/CADscoutUpdate.exe'
+          $process = Start-Process $helper -ArgumentList '--version' -RedirectStandardOutput build/helper-version.txt -Wait -PassThru
+          if ($process.ExitCode -ne 0 -or (Get-Content build/helper-version.txt -Raw).Trim() -ne $env:VERSION) {
+            throw "Updater version check failed"
+          }
+          $test = New-Item -ItemType Directory -Path "build/update test"
+          & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /main:Test /platform:x64 /reference:System.IO.Compression.dll /reference:System.Runtime.Serialization.dll "/out:$test\CADscoutUpdate.exe" updater/Update.cs updater/Test.cs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$test\CADscoutUpdate.exe" "build/CADscout-$env:VERSION-windows.zip"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
       - name: Upload the zip (Actions > this run > Artifacts)
         uses: actions/upload-artifact@v4
         with:

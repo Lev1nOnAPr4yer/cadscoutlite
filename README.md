@@ -12,6 +12,19 @@ anywhere and run `CADscout.exe` (no installer; the zip holds every DLL it needs)
 
 ### Updating CADscout
 
+Starting with 0.14.0, CADscout checks the public GitHub release at startup in the background. The
+request sends no model paths or model data. Each newer version gets one **New version available**
+notice. Choose **Later** to keep working and use the green download button in the top toolbar when
+ready. No ZIP is downloaded until you choose **Update**.
+
+Close other CADscout windows first. The updater downloads the ZIP, checks it against GitHub's SHA-256
+digest, closes the viewer, replaces the packaged files and restarts CADscout. Windows may ask for
+administrator approval for Program Files. Settings, background parts and caches stay in place.
+Keep `CADscoutUpdate.exe` next to `CADscout.exe`. If GitHub is unreachable or your PC blocks the
+updater, the viewer still works and you can update manually.
+
+### Manual update
+
 If your program is already named `CADscout.exe`, close all its windows and replace the old program
 folder with the complete newly extracted folder. Keep your models outside that folder. **Do not use
 Uninstall to update.** Uninstall clears your settings, background list and caches.
@@ -79,7 +92,7 @@ SolidWorks files (`.sldprt`, `.sldasm`) use a closed format that cannot be read 
 
 ## Build
 
-Windows, Visual Studio 2022 (C++), CMake 3.21+, and [vcpkg](https://github.com/microsoft/vcpkg) (Qt 6 and OpenCASCADE are
+Windows 10 or 11 with .NET Framework 4.8 (including its 64-bit C# compiler), Visual Studio 2022 (C++), CMake 3.21+, and [vcpkg](https://github.com/microsoft/vcpkg) (Qt 6 and OpenCASCADE are
 installed from `vcpkg.json`; the first build compiles OpenCASCADE and takes a while).
 
 ```
