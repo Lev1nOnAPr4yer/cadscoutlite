@@ -80,7 +80,13 @@ jobs:
         run: Get-ChildItem "$env:VCPKG_ROOT\buildtrees" -Recurse -Filter "*-err.log" -ErrorAction SilentlyContinue | ForEach-Object { "==== $($_.FullName)"; Get-Content $_.FullName -Tail 60 }
 
       - name: Build
-        run: cmake --build build --config Release --target CADscout
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --target CADscout 2>&1 | Tee-Object -Variable output
+          if ($LASTEXITCODE) {
+            $output | Select-Object -Last 12 | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
+          }
 
       - name: Collect the program and its DLLs
         shell: pwsh
@@ -103,7 +109,8 @@ jobs:
             throw "Updater version check failed"
           }
           $test = New-Item -ItemType Directory -Path "build/update test"
-          & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /main:Test /platform:x64 /reference:System.IO.Compression.dll /reference:System.Runtime.Serialization.dll "/out:$test\CADscoutUpdate.exe" updater/Update.cs updater/Test.cs
+          $refs = "${env:ProgramFiles(x86)}\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8"
+          & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /main:Test /platform:x64 "/lib:$refs" /reference:System.IO.Compression.dll /reference:System.Runtime.Serialization.dll /reference:System.Xml.dll "/out:$test\CADscoutUpdate.exe" updater/Update.cs updater/Test.cs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "$test\CADscoutUpdate.exe" "build/CADscout-$env:VERSION-windows.zip"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
