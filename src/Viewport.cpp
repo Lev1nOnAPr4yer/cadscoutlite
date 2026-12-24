@@ -70,10 +70,18 @@ void main() {
 
 const char* kLineVert = R"(#version 330 core
 layout(location=0) in vec3 aPos;
+layout(location=1) in vec4 aFacing1;  // where the triangles on both sides of the line face (0 = unknown)
+layout(location=2) in vec4 aFacing2;
 uniform mat4 uMvp;
 uniform vec4 uClipPlane = vec4(0.0, 0.0, 0.0, 1.0);
+uniform bool uSkipBack = false;
+uniform vec4 uEye = vec4(0.0);  // the eye's position (w 1), or without perspective the direction towards it (w 0)
 void main() {
     gl_ClipDistance[0] = dot(vec4(aPos, 1.0), uClipPlane);
+    if (uSkipBack) {
+        vec3 toEye = normalize(uEye.xyz - aPos * uEye.w);
+        if (max(dot(aFacing1.xyz, toEye), dot(aFacing2.xyz, toEye)) < -0.01) gl_ClipDistance[0] = -1.0;  // cut away
+    }
     gl_Position = uMvp * vec4(aPos, 1.0);
 }
 )";
@@ -891,9 +899,18 @@ void Viewport::uploadMesh(const Model& m, std::vector<std::unique_ptr<GpuBatch>>
         edgeVao.bind();
         edgeVbo.create();
         edgeVbo.bind();
-        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(m.edges.size() * sizeof(float)), m.edges.data(), GL_STATIC_DRAW);
+        const size_t lineBytes = m.edges.size() * sizeof(float);
+        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(lineBytes + m.edgeFacing.size()), nullptr, GL_STATIC_DRAW);
+        glBufferSubData(GL_ARRAY_BUFFER, 0, GLsizeiptr(lineBytes), m.edges.data());
         glEnableVertexAttribArray(0);
         glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), nullptr);
+        if (!m.edgeFacing.empty()) {
+            glBufferSubData(GL_ARRAY_BUFFER, GLintptr(lineBytes), GLsizeiptr(m.edgeFacing.size()), m.edgeFacing.data());
+            for (GLuint k = 0; k < 2; ++k) {
+                glEnableVertexAttribArray(1 + k);
+                glVertexAttribPointer(1 + k, 4, GL_BYTE, GL_TRUE, 8, reinterpret_cast<void*>(uintptr_t(lineBytes + k * 4)));
+            }
+        }
         edgeVao.release();
         edgeCount = int(m.edges.size() / 3);
     }
@@ -1122,6 +1139,12 @@ bool Viewport::partBox(size_t part, QVector3D& lo, QVector3D& hi) {
     return partBoxKnown_[part] == 1;
 }
 
+void Viewport::skipBackEdges(const Model* m, bool seeThrough) {
+    const bool skip = m && !m->edgeFacing.empty() && !(seeThrough && section_);
+    lineProg_.setUniformValue("uSkipBack", skip);
+    if (skip) lineProg_.setUniformValue("uEye", perspective_ ? QVector4D(eyePosition(), 1.f) : QVector4D(cameraAxis(2), 0.f));
+}
+
 void Viewport::drawEdges(EdgeSet set) {
     edgeVao_.bind();
     if ((hiddenCount_ == 0 && transparentCount_ == 0 && set == EdgeSet::All) || !model_) {
@@ -1272,11 +1295,13 @@ void Viewport::renderScene() {
         const QVector3D lineColor = dark_ && !transparentExport_ ? QVector3D(0.86f, 0.89f, 0.95f) : QVector3D(0.10f, 0.12f, 0.16f);
         lineProg_.setUniformValue("uAlpha", alpha);
         lineProg_.setUniformValue("uColor", r.gpu.empty() ? lineColor : edgeColor);
+        skipBackEdges(r.model.get(), alpha < 0.995f);
         thickLines([&] {
             r.edgeVao.bind();
             glDrawArrays(GL_LINES, 0, r.edgeCount);
             r.edgeVao.release();
         });
+        skipBackEdges(nullptr);
         lineProg_.setUniformValue("uAlpha", 1.f);
         lineProg_.release();
     };
@@ -1291,7 +1316,9 @@ void Viewport::renderScene() {
         const QVector3D edgeColor = dark_ ? QVector3D(0.02f, 0.02f, 0.03f) : QVector3D(0.08f, 0.08f, 0.10f);
         auto drawSet = [&](EdgeSet set, const QVector3D& color) {
             lineProg_.setUniformValue("uColor", color);
+            skipBackEdges(model_.get());
             thickLines([&] { drawEdges(set); });
+            skipBackEdges(nullptr);
         };
         if (linesOnly) {
             drawSet(EdgeSet::All, lineColor);
@@ -1416,11 +1443,13 @@ void Viewport::renderScene() {
                     lineProg_.bind();
                     lineProg_.setUniformValue("uColor", edgeColor);
                     lineProg_.setUniformValue("uAlpha", 0.75f);
+                    skipBackEdges(model_.get(), true);
                     thickLines([&] {
                         edgeVao_.bind();
                         glDrawArrays(GL_LINES, GLint(p.edgeFirst), GLsizei(p.edgeCount));
                         edgeVao_.release();
                     });
+                    skipBackEdges(nullptr);
                     lineProg_.setUniformValue("uAlpha", 1.f);
                     lineProg_.release();
                 }

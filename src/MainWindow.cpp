@@ -1228,7 +1228,7 @@ void MainWindow::trimBrowseCache() {
         const auto it = browseCache_.find(path);
         if (it == browseCache_.end()) continue;
         const Model& m = *it->second->model;
-        size_t bytes = m.edges.capacity() * sizeof(float) + m.parts.capacity() * sizeof(Part) + m.nodes.capacity() * sizeof(Node);
+        size_t bytes = m.edges.capacity() * sizeof(float) + m.edgeFacing.capacity() + m.parts.capacity() * sizeof(Part) + m.nodes.capacity() * sizeof(Node);
         for (const auto& batch : m.batches)
             bytes += batch.vertices.capacity() * sizeof(float) + batch.indices.capacity() * sizeof(uint32_t);
         for (const auto& part : m.parts) bytes += part.ranges.capacity() * sizeof(PartRange);

@@ -140,6 +140,9 @@ private:
     // Which lines drawEdges draws: all, only the outlines of surfaces, or only drawing lines (parts without surfaces).
     enum class EdgeSet { All, SurfaceEdges, LinesOnly };
     void drawEdges(EdgeSet set = EdgeSet::All);  // skips hidden parts' lines and transparent parts' edges
+    // Leaves out the edge lines on the back of closed solids (Model::edgeFacing) in what lineProg_ draws next; off again
+    // with null. Not for a cut see-through part: its cut is not filled, so its inside shows.
+    void skipBackEdges(const Model* m, bool seeThrough = false);
     // A part's box (worked out once, for sorting see-through parts); false when it has no surfaces.
     bool partBox(size_t part, QVector3D& lo, QVector3D& hi);
     std::vector<std::pair<QVector3D, QVector3D>> partBoxes_;

@@ -1,5 +1,6 @@
 #include "StepLoader.h"
 
+#include "EdgeFacing.h"
 #include "ExtraFormats.h"
 #include "Translate.h"
 
@@ -1083,7 +1084,8 @@ std::shared_ptr<Model> loadModelFile(const std::string& path, MeshQuality qualit
 
     if (needsMeshing) {
         // Linear deflection (fraction of the bounding-box diagonal) and angular deflection (radians)
-        static const double kLinear[] = {4e-3, 1e-3, 2e-4};
+        // Balanced was 1e-3 until 0.15.1: 1.6 mm on a car's wing that is 1 mm thick, so its two sides crossed each other.
+        static const double kLinear[] = {4e-3, 3e-4, 2e-4};
         static const double kAngular[] = {0.8, 0.5, 0.2};
         const int q = std::clamp(int(quality), 0, 2);
         IMeshTools_Parameters params;  // the same values the short BRepMesh_IncrementalMesh constructor sets
@@ -1107,6 +1109,8 @@ std::shared_ptr<Model> loadModelFile(const std::string& path, MeshQuality qualit
 
     setStage(progress, LoadStage::Preparing, 0.95f);
     for (int i = 1; i <= freeShapes.Length(); ++i) b.walk(freeShapes.Value(i), TopLoc_Location(), Color{});
+    checkCancel(progress);
+    computeEdgeFacing(*model);
     checkCancel(progress);
     if (progress) progress->fraction = 1.f;
     lap("display data");

@@ -31,7 +31,7 @@
 namespace ModelCache {
 namespace {
 
-constexpr char kMagic[4] = {'C', 'S', 'C', '4'};  // change the last character when the stored layout changes
+constexpr char kMagic[4] = {'C', 'S', 'C', '5'};  // change the last character when the stored layout changes
 
 QString folder() {
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/models";
@@ -51,7 +51,7 @@ std::mutex g_saving;
 
 // Keep the namespace used by the first compatible release, including its existing files.
 // Change this only when geometry processing or the stored data becomes incompatible.
-constexpr auto kCacheGeneration = "0.12.0";
+constexpr auto kCacheGeneration = "0.15.2";
 QString entryName(const QString& path, int quality) {
     const QFileInfo info(path);
     const QString key = QString("%1|%2|%3|%4")
@@ -152,6 +152,7 @@ void writeModel(Writer& w, const Model& m) {
         w.pod(n.part);
     }
     w.vec(m.edges);
+    w.vec(m.edgeFacing);
     w.pod(m.boundsMin);
     w.pod(m.boundsMax);
     w.pod<uint64_t>(m.triangleCount);
@@ -208,6 +209,7 @@ std::shared_ptr<Model> readModel(Reader& r) {
         n.part = r.pod<int>();
     }
     m->edges = r.vec<float>();
+    m->edgeFacing = r.vec<int8_t>();
     m->boundsMin = r.pod<std::array<float, 3>>();
     m->boundsMax = r.pod<std::array<float, 3>>();
     m->triangleCount = size_t(r.pod<uint64_t>());
@@ -239,6 +241,7 @@ std::shared_ptr<Model> readModel(Reader& r) {
         for (uint32_t i : b.indices)
             if (i >= vertices) return nullptr;
     }
+    if (!m->edgeFacing.empty() && m->edgeFacing.size() != m->edges.size() / 3 * 8) return nullptr;
     for (const Part& p : m->parts)
         if (uint64_t(p.edgeFirst) + p.edgeCount > m->edges.size() / 3) return nullptr;
     for (const Part& p : m->parts)

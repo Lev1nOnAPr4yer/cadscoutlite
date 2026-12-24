@@ -31,6 +31,8 @@ set(CADSCOUT_SOURCES
   src/MainWindow.h
   src/Viewport.cpp
   src/Viewport.h
+  src/EdgeFacing.cpp
+  src/EdgeFacing.h
   src/SectionFill.cpp
   src/SectionFill.h
   src/ViewCube.cpp

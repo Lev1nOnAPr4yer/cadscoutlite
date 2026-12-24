@@ -126,7 +126,7 @@ GitHub release `latest` ("Latest build") with `CADscout-<version>-windows.zip`. 
   looks up the folder's real place first (`GetFinalPathNameByHandleW`, backup: `%LOCALAPPDATA%\Packages\<family>\LocalCache\Local\...`
   via `GetCurrentPackageFamilyName`), because in the Store package Windows redirects AppData and Explorer cannot see the path
   the app uses. Not yet tested inside the package. If `Model` or
-  the stored layout changes, change the cache generation (`kCacheGeneration`) and magic (now `CSC4`) in `ModelCache.cpp`.
+  the stored layout changes, change the cache generation (`kCacheGeneration`) and magic (now `CSC5`) in `ModelCache.cpp`.
 - Project information panel (both apps; `InfoPanel`, `InfoSection.h`, built in `read3mf`/`describeProject` in `ExtraFormats.cpp`): a
   small tab at the top right of the view (key I, Esc closes) opens a side panel with the 3MF's own information in foldable sections:
   Project (application, dates, title, designer, ...), Printer, Print profile (from `project_settings.config`), Filaments (type,
@@ -344,6 +344,15 @@ GitHub release `latest` ("Latest build") with `CADscout-<version>-windows.zip`. 
   included, is tinted by it. `drawEdges` skips transparent parts with surfaces. Print plates are drawn before the glass.
   Limit: the inside of a see-through part itself is no longer visible through its front wall. Checked here with a Linux test
   build under Xvfb (boxes), not yet by the user.
+- Edge lines on the back of a solid (0.15.2; user: a short dash on the front of a thin wing, more so when zoomed out; it was an
+  edge of the wing's rear side). The depth test cannot keep them apart: `glPolygonOffset` pushes sloping surfaces back by more
+  than the wing's thickness when a pixel covers a millimetre. `computeEdgeFacing` (`src/EdgeFacing.*`, end of `loadModelFile`)
+  stores for each edge line the directions of its two triangles (`Model::edgeFacing`, 8 bytes per point, in the cache), only for
+  closed, outward-facing pieces of a part; zeros = unknown = always drawn. The line shader drops lines whose triangles both face
+  away (`Viewport::skipBackEdges`; off for see-through parts while a section is on, their inside shows). Balanced meshing also went
+  from 1e-3 to 3e-4 of the model's size (about 20-30 % more triangles), because the two sides of the wing crossed each other.
+  Checked by comparing drawn line pixels with calculated visibility in 20 views: wing 1348 -> 17 wrong pixels, a housing 156 -> 66,
+  no visible line lost. A front-facing edge close behind another thin surface can still show through when zoomed far out.
 - Section view (0.10.0, user request): scissors button (`sectionBtn_`, Tabler "cut" icon, checkable = on/off) in the
   bottom-right corner. 0.11.0 (user request: the settings should not stay open): switching it on opens the card above it;
   choosing X / Y / Z closes it again (then the Up/Down keys move the plane), as do a click in the view and Esc

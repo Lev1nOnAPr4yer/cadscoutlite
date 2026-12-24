@@ -56,6 +56,9 @@ struct Model {
     std::vector<Part> parts;
     std::vector<Node> nodes;  // assembly tree in creation order; parents precede children
     std::vector<float> edges;        // line segment endpoints, xyz each
+    // Per point of `edges` 8 values: the directions (x, y, z, 0; 127 = 1) in which the two triangles beside the line face,
+    // all 0 when unknown (open surfaces, plain lines). Empty when nothing is known. See EdgeFacing.h.
+    std::vector<int8_t> edgeFacing;
     std::array<float, 3> boundsMin{0, 0, 0};
     std::array<float, 3> boundsMax{0, 0, 0};
     size_t triangleCount = 0;
