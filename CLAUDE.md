@@ -356,7 +356,7 @@ GitHub release `latest` ("Latest build") with `CADscout-<version>-windows.zip`. 
   (`Viewport::setSection`): every vertex shader writes `gl_ClipDistance[0]` against `uClipPlane` (set by `setClipUniforms`;
   (0,0,0,1) = not cut; plates are never cut; picking is cut too); without Flip the side with larger coordinates is removed.
   Cut faces: since 0.14.1 worked out on the processor (`src/SectionFill.*`): per part, the triangles are cut with the plane, the
-  outline is snapped to a fine grid, gaps up to 2 % of its size are closed, loose ends (sheets) dropped, and the inside (even-odd)
+  outline is snapped to a fine grid, small gaps are closed (`OutlineCloser`, see 0.15.1 below), loose ends (sheets) dropped, and the inside (even-odd)
   split into trapezoids. `Viewport::rebuildCaps` does this only when the plane, the model or the shown solid parts change
   (`CapKey`; 4 M triangles: ~25 ms) and `drawSectionCaps` draws the pieces at 82 % of the part's most used colour, widened by
   0.05 pixel against gaps. Overlaps: drawn last to first without storing depth (depth differences and polygon offsets are too
@@ -365,6 +365,11 @@ GitHub release `latest` ("Latest build") with `CADscout-<version>-windows.zip`. 
   gave specks: single triangles miscounted, cut off at screen tiles (straight edges 320 px apart in a screenshot). Do not go back
   to it. The Intel fault itself cannot be reproduced here; the new faces match the old ones in 48 test views.
   See-through parts are cut but not filled. No outline along the cut.
+  0.15.1 (user screenshot: jagged fills between the louvres of a car's floor): any two open ends within 2 % of the part's size
+  were joined, which is 40-60 mm on a car-sized part. Now: gaps up to 0.05 % always; up to 2 % only when both ends point at each
+  other (60 degrees); an outline whose two ends are within 1 % of its own length; the rest is dropped, and inner walls (3
+  pieces meeting at a point) are taken out. The car's own file was not available (only a wing, which was fine), so the cause was
+  worked out from the screenshots and rebuilt with a made-up louvred floor.
 - Probe (0.11.0, user request, "like STAR-CCM+"): the "." key (`MainWindow::probeAtCursor`) shows the X / Y / Z of the
   surface point under the mouse in the click card (`popup_`) and the status bar, in the file's unit (2 decimals; inches with
   3 when Settings shows inches), and `Viewport::probe` marks the point with a blue dot (`probeShown_`, cleared by a mouse press,
