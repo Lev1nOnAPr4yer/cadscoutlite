@@ -347,11 +347,16 @@ GitHub release `latest` ("Latest build") with `CADscout-<version>-windows.zip`. 
   a new file keeps the plane's position (to compare versions), a new axis starts in the model's middle. Drawing
   (`Viewport::setSection`): every vertex shader writes `gl_ClipDistance[0]` against `uClipPlane` (set by `setClipUniforms`;
   (0,0,0,1) = not cut; plates are never cut; picking is cut too); without Flip the side with larger coordinates is removed.
-  Cut faces (`drawSectionCaps`): per colour batch of solid parts and opaque background parts, the stencil counts the
-  part's surfaces behind each pixel (odd = inside) and a big square on the plane is drawn there at 82 % of the colour; the
-  open model's colours come first, so where a model part lies inside an opaque background part the model's colour shows.
-  Needs closed solids. See-through parts are cut but not filled. No outline along the cut. Checked with the Linux test build
-  (boxes); the card itself was not seen (the full app cannot be built here).
+  Cut faces: since 0.14.1 worked out on the processor (`src/SectionFill.*`): per part, the triangles are cut with the plane, the
+  outline is snapped to a fine grid, gaps up to 2 % of its size are closed, loose ends (sheets) dropped, and the inside (even-odd)
+  split into trapezoids. `Viewport::rebuildCaps` does this only when the plane, the model or the shown solid parts change
+  (`CapKey`; 4 M triangles: ~25 ms) and `drawSectionCaps` draws the pieces at 82 % of the part's most used colour, widened by
+  0.05 pixel against gaps. Overlaps: drawn last to first without storing depth (depth differences and polygon offsets are too
+  imprecise for thin pieces: they left slivers), then all depths; model parts win over opaque background parts.
+  Before, the graphics card counted the surfaces behind each pixel (stencil invert). On the user's integrated Intel graphics that
+  gave specks: single triangles miscounted, cut off at screen tiles (straight edges 320 px apart in a screenshot). Do not go back
+  to it. The Intel fault itself cannot be reproduced here; the new faces match the old ones in 48 test views.
+  See-through parts are cut but not filled. No outline along the cut.
 - Probe (0.11.0, user request, "like STAR-CCM+"): the "." key (`MainWindow::probeAtCursor`) shows the X / Y / Z of the
   surface point under the mouse in the click card (`popup_`) and the status bar, in the file's unit (2 decimals; inches with
   3 when Settings shows inches), and `Viewport::probe` marks the point with a blue dot (`probeShown_`, cleared by a mouse press,

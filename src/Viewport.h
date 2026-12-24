@@ -188,6 +188,29 @@ private:
     QVector4D clipPlane() const;          // the kept side has dot(plane, (x, y, z, 1)) >= 0
     void setClipUniforms(bool on);        // cut (section) on or off for the mesh and line shaders
     void drawSectionCaps(const QMatrix4x4& mvp, const QMatrix4x4& view);
+    // The filled cut faces, worked out from the triangles (SectionFill) when the plane, the model or the shown parts change.
+    struct Cap {                   // where caps overlap, the earlier one is in front
+        QVector3D color;
+        int first = 0, count = 0;  // points in capVbo_
+    };
+    struct CapSource {             // one part to cut
+        std::shared_ptr<Model> model;
+        int part = -1;             // -1: the whole model
+        bool operator==(const CapSource& o) const { return model == o.model && part == o.part; }
+    };
+    struct CapKey {                // what caps_ was worked out for
+        int axis = -1;
+        float position = 0.f;
+        bool flip = false;
+        std::vector<CapSource> sources;
+        bool operator==(const CapKey& o) const {
+            return axis == o.axis && position == o.position && flip == o.flip && sources == o.sources;
+        }
+    };
+    void rebuildCaps();
+    std::vector<Cap> caps_;
+    CapKey capKey_;
+    QOpenGLShaderProgram capProg_;
     QOpenGLVertexArrayObject capVao_;
     QOpenGLBuffer capVbo_{QOpenGLBuffer::VertexBuffer};
     bool dark_ = false;

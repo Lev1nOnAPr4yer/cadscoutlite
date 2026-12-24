@@ -1,5 +1,6 @@
 #include "Viewport.h"
 
+#include "SectionFill.h"
 #include "Translate.h"
 
 #include <QMouseEvent>
@@ -7,10 +8,11 @@
 #include <QTimer>
 #include <QWheelEvent>
 #include <algorithm>
-#include <functional>
+#include <atomic>
 #include <limits>
 #include <cmath>
 #include <map>
+#include <thread>
 
 namespace {
 const char* kMeshVert = R"(#version 330 core
@@ -44,6 +46,25 @@ void main() {
     float d = abs(dot(n, l1)) * 0.65 + abs(dot(n, l2)) * 0.25;
     float s = pow(max(abs(n.z), 0.0), 24.0) * 0.12;
     fragColor = vec4(uColor * (0.22 + d) + vec3(s), uAlpha);
+}
+)";
+
+// The filled faces of a section: pieces lying side by side on the plane, each widened by uGrow (a fraction of a pixel) so
+// that no gaps show between them. The faces are never cut themselves.
+const char* kCapVert = R"(#version 330 core
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aWiden;
+uniform mat4 uMvp;
+uniform vec3 uNormal;  // in the view's directions
+uniform float uGrow;
+out vec3 vNormal;
+out vec3 vWorld;
+void main() {
+    vNormal = uNormal;
+    vWorld = aPos;
+    gl_ClipDistance[0] = 1.0;
+    float w = (uMvp * vec4(aPos, 1.0)).w;  // perspective: a pixel covers more the farther away it is
+    gl_Position = uMvp * vec4(aPos + aWiden * (uGrow * w), 1.0);
 }
 )";
 
@@ -175,8 +196,8 @@ void Viewport::initializeGL() {
                prog.addShaderFromSourceCode(QOpenGLShader::Fragment, fragment) && prog.link();
     };
     if (!build(meshProg_, kMeshVert, kMeshFrag) || !build(lineProg_, kLineVert, kLineFrag) ||
-        !build(bgProg_, kBgVert, kBgFrag)) {
-        const QString log = meshProg_.log() + lineProg_.log() + bgProg_.log();
+        !build(bgProg_, kBgVert, kBgFrag) || !build(capProg_, kCapVert, kMeshFrag)) {
+        const QString log = meshProg_.log() + lineProg_.log() + bgProg_.log() + capProg_.log();
         QTimer::singleShot(0, this, [this, log] {
             emit graphicsFailed(tx("The graphics driver could not prepare the 3D view, so models cannot be shown. Please "
                                    "update your graphics driver.") + "\n\n" + log.left(400));
@@ -188,7 +209,6 @@ void Viewport::initializeGL() {
     capVbo_.create();
     capVbo_.bind();
     capVbo_.setUsagePattern(QOpenGLBuffer::DynamicDraw);
-    capVbo_.allocate(4 * 6 * int(sizeof(float)));
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), nullptr);
     glEnableVertexAttribArray(1);
@@ -219,6 +239,7 @@ void Viewport::setSection(bool on, int axis, float position, bool flip) {
     sectionAxis_ = std::clamp(axis, 0, 2);
     sectionPos_ = position;
     sectionFlip_ = flip;
+    if (!on) capKey_ = {};  // does not keep a closed model in memory; worked out again when switched on
     update();
 }
 
@@ -264,114 +285,98 @@ void Viewport::setClipUniforms(bool on) {
 // The faces where the section plane cuts solid parts: for each colour, the stencil buffer counts the cut part's surfaces
 // behind every pixel (odd = the plane lies inside the part there), then a big square on the plane is drawn in that
 // colour where the count is odd. Needs closed solids (open surfaces give no or partial faces).
-void Viewport::drawSectionCaps(const QMatrix4x4& mvp, const QMatrix4x4& view) {
-    QVector3D centre;
-    float radius = 1.f;
-    sceneSphere(centre, radius);
-    const int a = sectionAxis_;
-    QVector3D n(0.f, 0.f, 0.f), u(0.f, 0.f, 0.f), v(0.f, 0.f, 0.f);
-    n[a] = 1.f;
-    u[(a + 1) % 3] = 1.f;
-    v[(a + 2) % 3] = 1.f;
-    QVector3D c = centre;
-    c[a] = sectionPos_;
-    const float r = std::max(radius, 1e-3f) * 2.f;
-    const QVector3D q[4] = {c - u * r - v * r, c + u * r - v * r, c - u * r + v * r, c + u * r + v * r};
-    float data[24];
-    for (int i = 0; i < 4; ++i) {
-        for (int k = 0; k < 3; ++k) {
-            data[i * 6 + k] = q[i][k];
-            data[i * 6 + 3 + k] = n[k];
-        }
-    }
-    capVbo_.bind();
-    capVbo_.write(0, data, int(sizeof(data)));
-    capVbo_.release();
-
-    // What to count for one colour: the solid parts (not hidden, not transparent) and the opaque background parts.
-    struct Group {
-        QVector3D color;
-        std::function<void()> draw;
-    };
-    std::vector<Group> groups;
+void Viewport::rebuildCaps() {
+    // What is filled: the solid parts (not hidden, not see-through) and the opaque background parts.
+    CapKey key{sectionAxis_, sectionPos_, sectionFlip_, {}};
     if (model_) {
-        if ((hiddenCount_ == 0 && transparentCount_ == 0) || model_->parts.empty()) {
-            for (auto& g : gpu_) {
-                GpuBatch* b = g.get();
-                groups.push_back({b->color, [this, b] {
-                                      b->vao.bind();
-                                      glDrawElements(GL_TRIANGLES, b->indexCount, GL_UNSIGNED_INT, nullptr);
-                                      b->vao.release();
-                                  }});
-            }
-        } else {
-            std::vector<std::vector<const PartRange*>> byBatch(gpu_.size());
-            for (size_t i = 0; i < model_->parts.size(); ++i) {
-                if (i < hidden_.size() && hidden_[i] != 0) continue;
-                for (const PartRange& r : model_->parts[i].ranges)
-                    if (r.batch >= 0 && size_t(r.batch) < gpu_.size()) byBatch[size_t(r.batch)].push_back(&r);
-            }
-            for (size_t bi = 0; bi < gpu_.size(); ++bi) {
-                if (byBatch[bi].empty()) continue;
-                GpuBatch* b = gpu_[bi].get();
-                auto ranges = byBatch[bi];
-                groups.push_back({b->color, [this, b, ranges] {
-                                      b->vao.bind();
-                                      for (const PartRange* r : ranges)
-                                          glDrawElements(GL_TRIANGLES, int(r->count), GL_UNSIGNED_INT,
-                                                         reinterpret_cast<void*>(uintptr_t(r->start) * sizeof(uint32_t)));
-                                      b->vao.release();
-                                  }});
-            }
-        }
+        if (model_->parts.empty()) key.sources.push_back({model_, -1});
+        for (size_t i = 0; i < model_->parts.size(); ++i)
+            if (i >= hidden_.size() || hidden_[i] == 0) key.sources.push_back({model_, int(i)});
     }
     if (refShown())
-        for (auto& ref : refs_) {
-            if (refAlpha(*ref) < 0.995f) continue;  // see-through background parts are only cut, not filled
-            for (auto& g : ref->gpu) {
-                GpuBatch* b = g.get();
-                groups.push_back({b->color, [this, b] {
-                                      b->vao.bind();
-                                      glDrawElements(GL_TRIANGLES, b->indexCount, GL_UNSIGNED_INT, nullptr);
-                                      b->vao.release();
-                                  }});
-            }
+        for (const auto& r : refs_) {
+            if (!r->model || refAlpha(*r) < 0.995f) continue;
+            if (r->model->parts.empty()) key.sources.push_back({r->model, -1});
+            for (size_t i = 0; i < r->model->parts.size(); ++i) key.sources.push_back({r->model, int(i)});
         }
-    if (groups.empty()) return;
+    if (key == capKey_) return;
+    capKey_ = std::move(key);
+    caps_.clear();
 
-    meshProg_.bind();
-    meshProg_.setUniformValue("uMvp", mvp);
-    meshProg_.setUniformValue("uNormalMat", view.normalMatrix());
-    meshProg_.setUniformValue("uAlpha", 1.f);
-    glEnable(GL_STENCIL_TEST);
-    for (const Group& g : groups) {
-        // 1. Count (odd / even) the cut surfaces behind each pixel.
-        glStencilMask(0xFF);
-        glClearStencil(0);
-        glClear(GL_STENCIL_BUFFER_BIT);
-        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-        glDepthMask(GL_FALSE);
-        glDisable(GL_DEPTH_TEST);
-        glStencilFunc(GL_ALWAYS, 0, 0x01);
-        glStencilOp(GL_KEEP, GL_KEEP, GL_INVERT);
-        glStencilMask(0x01);
-        g.draw();
-        // 2. The face on the plane where the count is odd, in front of what is behind it.
-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-        glDepthMask(GL_TRUE);
-        glEnable(GL_DEPTH_TEST);
-        glStencilFunc(GL_EQUAL, 1, 0x01);
-        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
-        meshProg_.setUniformValue("uClipPlane", QVector4D(0.f, 0.f, 0.f, 1.f));  // the face lies on the plane itself
-        meshProg_.setUniformValue("uColor", g.color * 0.82f);
-        capVao_.bind();
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-        capVao_.release();
-        meshProg_.setUniformValue("uClipPlane", clipPlane());
+    const auto& sources = capKey_.sources;
+    std::vector<SectionFill> fills(sources.size());
+    std::vector<QVector3D> colors(sources.size());
+    std::atomic<size_t> next{0};
+    auto work = [&] {
+        for (size_t i; (i = next++) < sources.size();) {
+            const Model& m = *sources[i].model;
+            std::vector<PartRange> whole;
+            if (sources[i].part < 0)
+                for (size_t b = 0; b < m.batches.size(); ++b)
+                    whole.push_back({int(b), 0, uint32_t(m.batches[b].indices.size())});
+            const std::vector<PartRange>& ranges = sources[i].part < 0 ? whole : m.parts[size_t(sources[i].part)].ranges;
+            const PartRange* most = nullptr;  // a part with several colours: the face takes the most used one
+            for (const PartRange& r : ranges)
+                if (r.batch >= 0 && size_t(r.batch) < m.batches.size() && (!most || r.count > most->count)) most = &r;
+            if (!most) continue;
+            const auto& c = m.batches[size_t(most->batch)].color;
+            colors[i] = QVector3D(c[0], c[1], c[2]);
+            fills[i] = sectionFill(m, ranges, capKey_.axis, capKey_.position, capKey_.flip);
+        }
+    };
+    size_t triangles = 0;
+    const Model* counted = nullptr;
+    for (const CapSource& s : sources)
+        if (s.model.get() != counted) triangles += (counted = s.model.get())->triangleCount;
+    std::vector<std::thread> threads;
+    if (triangles > 200000)
+        for (size_t t = 1; t < std::min({sources.size(), size_t(std::thread::hardware_concurrency()), size_t(8)}); ++t)
+            threads.emplace_back(work);
+    work();
+    for (std::thread& t : threads) t.join();
+
+    std::vector<float> data;
+    for (size_t i = 0; i < fills.size(); ++i) {
+        const std::vector<float>& f = fills[i].vertices;
+        if (f.empty()) continue;
+        caps_.push_back({colors[i], int(data.size() / 6), int(f.size() / 6)});
+        data.insert(data.end(), f.begin(), f.end());
     }
-    glStencilMask(0xFF);
-    glDisable(GL_STENCIL_TEST);
-    meshProg_.release();
+    capVbo_.bind();
+    capVbo_.allocate(data.data(), int(data.size() * sizeof(float)));
+    capVbo_.release();
+}
+
+void Viewport::drawSectionCaps(const QMatrix4x4& mvp, const QMatrix4x4& view) {
+    rebuildCaps();
+    if (caps_.empty()) return;
+    QVector3D n(0.f, 0.f, 0.f), v(0.f, 0.f, 0.f);
+    n[sectionAxis_] = 1.f;
+    v[(sectionAxis_ + 2) % 3] = 1.f;  // the direction in which the pieces are widened
+    GLint vp[4] = {0, 0, 1, 1};
+    glGetIntegerv(GL_VIEWPORT, vp);
+    const float pixel = 2.f / (projMatrix()(1, 1) * float(std::max(vp[3], 1)));
+    const QVector3D onScreen = view.mapVector(v);
+    const float slant = std::max(0.05f, std::hypot(onScreen.x(), onScreen.y()));
+    capProg_.bind();
+    capProg_.setUniformValue("uMvp", mvp);
+    capProg_.setUniformValue("uNormal", view.mapVector(n));
+    capProg_.setUniformValue("uGrow", 0.05f * pixel / slant);
+    capProg_.setUniformValue("uAlpha", 1.f);
+    capVao_.bind();
+    // All faces lie on the same plane, so their depths cannot tell which is in front where they overlap (a model part inside
+    // a solid background part). So: colours without storing depths, last face first, and the depths of all afterwards.
+    glDepthMask(GL_FALSE);
+    for (auto c = caps_.rbegin(); c != caps_.rend(); ++c) {
+        capProg_.setUniformValue("uColor", c->color * 0.82f);
+        glDrawArrays(GL_TRIANGLES, c->first, c->count);
+    }
+    glDepthMask(GL_TRUE);
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glDrawArrays(GL_TRIANGLES, 0, caps_.back().first + caps_.back().count);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    capVao_.release();
+    capProg_.release();
 }
 
 void Viewport::releaseGlassLayers() {
