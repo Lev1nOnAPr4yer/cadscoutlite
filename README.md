@@ -39,6 +39,8 @@ General. Reopen CADscout to restore the Explorer menu and select it as your defa
 - **Look around:** left drag orbits, right drag pans, middle drag or the wheel zooms (changeable in Settings), Ctrl + left
   drag rotates the view around the screen centre, a view cube for standard views, fit, parallel view (perspective in
   Settings), light and dark theme.
+- **Up axis:** the X / Y / Z letters below the view cube choose which axis points up; orbiting turns around it. Rolling the
+  view (Ctrl + left drag) until an axis points up does the same.
 - **Section view:** the scissors button in the bottom-right corner cuts the model across X, Y or Z (the settings card closes
   once an axis is chosen; the button next to the scissors opens it again); the Up/Down arrow keys or the slider move the
   plane (in whole steps, 20 mm by default), Flip keeps the other side, and cut solids show a filled face.

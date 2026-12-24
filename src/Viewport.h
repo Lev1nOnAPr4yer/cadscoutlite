@@ -81,6 +81,9 @@ public slots:
     void fitToView();
     void goHome();
     void setViewDirection(const QVector3D& towardsCamera);
+    // Which axis points up (X, Y or Z, or the opposite direction): orbiting turns around it and the cube's views stand on
+    // it. Turns the view to look at the model standing that way.
+    void setUpAxis(const QVector3D& up);
     void setEdgesVisible(bool v);
     void setPerspectiveEnabled(bool on);
     void setDarkTheme(bool dark);
@@ -90,6 +93,7 @@ signals:
     void partClicked(int part, const QPoint& pos);   // a click (not a drag) on a part; pos in view coordinates
     void plateClicked(int plate, const QPoint& pos);  // a click on a file print plate (index into Model::plates)
     void orientationChanged(const QQuaternion& camToWorld);
+    void upAxisChanged(const QVector3D& up);
     void partSelected(int part);  // -1 when the selection is cleared
     void contextRequested(int part, const QPoint& pos);  // right click without dragging; part -1 = empty space
     void graphicsFailed(const QString& message);  // the graphics driver could not build the shaders
@@ -275,7 +279,12 @@ private:
     bool pivotShown_ = false;
     bool probeShown_ = false;
     QVector3D probe_;
-    float orbitSign_ = 1.f;  // turntable: -1 when the view is upside down, so the model still follows the mouse  // an orbit is running: a small marker shows the point it turns around
+    QVector3D upAxis_{0, 0, 1};  // the axis that points up: the turntable orbit turns around it
+    float orbitSign_ = 1.f;      // turntable: -1 when the view is upside down, so the model still follows the mouse
+    bool rolled_ = false;        // the view was rolled in this drag (see settleRoll)
+    void changeUpAxis(const QVector3D& up);
+    void settleRoll(bool smooth);  // after a roll: an axis that ended up almost vertical becomes the up axis
+    void turnTo(const QQuaternion& orientation, const QVector3D& target, float distance);  // smoothly
     // View cube clicks turn the camera smoothly to the new view (orientation, and the fit of the model).
     QVariantAnimation viewAnim_;
     QQuaternion animFromQ_, animToQ_;

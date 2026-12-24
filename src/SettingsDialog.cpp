@@ -442,8 +442,9 @@ void SettingsDialog::buildControlsItems(int cat) {
 
     turntable_ = new FlatCheckBox(tx("Keep the model upright while orbiting (turntable)"));
     addItem(cat, tx("Orbit style"),
-            tx("On: moving the mouse sideways turns the model around its vertical (Z) axis and up/down tilts it, so it never "
-               "tips over when the mouse moves in circles. Off: free rotation in every direction."),
+            tx("On: moving the mouse sideways turns the model around its up axis and up/down tilts it, so it never tips "
+               "over when the mouse moves in circles. Choose the up axis (X, Y or Z) below the view cube. Off: free rotation in "
+               "every direction."),
             turntable_);
 }
 

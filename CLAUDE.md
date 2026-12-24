@@ -49,6 +49,14 @@ How it works:
   world Z axis through the pivot (sign flipped when the view is upside down, `orbitSign_`), up/down = tilt about the screen's
   horizontal axis. Settings > Controls "Orbit style" (`Controls::turntable`, `controls/turntable`, default on) brings back
   the free rotation.
+- Up axis (0.15.0; user: a housing along Y tumbled when orbited with Y pointing up, because the turntable always turned about
+  Z): `Viewport::upAxis_` (Z by default, any of +-X/Y/Z) is what the turntable turns around and what the cube's views stand on. It
+  is chosen with the "Up X Y Z" row below the view cube (`ViewCube::upRect`; click = standard slanted view standing on that
+  axis, fitted; clicking the current one again turns the model upside down, shown as "-Y"), or by rolling the view
+  (Ctrl+drag) until an axis is within 12 degrees of vertical (`settleRoll`: it snaps exactly upright and becomes the up axis;
+  the current axis is preferred, axes pointing at the viewer do not count, not with free rotation). Kept while browsing with
+  "Keep view" and on reload; a newly opened file (view reset) goes back to Z. Not saved. Cube faces never change it.
+  Checked with simulated drags on a real housing in the Linux test build.
 - Mouse drags (both apps): the mode (orbit / pan / zoom) is re-checked on every mouse move (`Viewport::mouseMoveEvent`), so pressing
   or releasing Shift/Ctrl/Alt while the button is held switches mode at once, as in SolidWorks (`beginDrag` re-sets the pivot).
 - `Controls.h` – mouse bindings, saved with QSettings. Default since 0.5.0 = the old "classic" layout (left = orbit,

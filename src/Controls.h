@@ -18,7 +18,7 @@ struct Controls {
     // Rotates the view around the line of sight (turns the picture on the screen like a dial), keeps the model's tilt.
     Binding roll{Qt::LeftButton, Qt::ControlModifier};
     bool invertWheel = false;
-    // Orbit like a turntable (user request 0.8.0): left/right turns around the world's up axis (Z), up/down tilts, so
+    // Orbit like a turntable (user request 0.8.0): left/right turns around the up axis (Viewport::upAxis_), up/down tilts, so
     // moving the mouse in circles never tips the model over. Off: free rotation about the screen axes (the old way).
     bool turntable = true;
 

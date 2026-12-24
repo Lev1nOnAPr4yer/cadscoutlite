@@ -314,6 +314,8 @@ MainWindow::MainWindow() {
     cube_ = new ViewCube(viewport_);
     connect(cube_, &ViewCube::viewRequested, viewport_, &Viewport::setViewDirection);
     connect(viewport_, &Viewport::orientationChanged, cube_, &ViewCube::setOrientation);
+    connect(cube_, &ViewCube::upAxisRequested, viewport_, &Viewport::setUpAxis);
+    connect(viewport_, &Viewport::upAxisChanged, cube_, &ViewCube::setUpAxis);
     viewport_->goHome();
 
     tree_->hide();

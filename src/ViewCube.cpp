@@ -1,8 +1,12 @@
 #include "ViewCube.h"
 
+#include "Translate.h"
+
 #include <QMouseEvent>
 #include <QPainter>
+#include <QHelpEvent>
 #include <QPolygonF>
+#include <QToolTip>
 #include <algorithm>
 #include <cmath>
 
@@ -153,11 +157,57 @@ void ViewCube::paintEvent(QPaintEvent*) {
         const QPointF label = project(corner + a.dir * 1.3f);
         p.drawText(QRectF(label.x() - 8, label.y() - 8, 16, 16), Qt::AlignCenter, a.name);
     }
+
+    // Which axis points up: the current one is filled, "-Y" when the model stands on its head.
+    QColor quiet = text;
+    quiet.setAlpha(170);
+    p.setPen(quiet);
+    p.drawText(QRectF(34, 121, 26, 20), Qt::AlignCenter, tx("Up"));
+    for (int a = 0; a < 3; ++a) {
+        const bool on = std::abs(up_[a]) > 0.5f;
+        const QRectF r = upRect(a);
+        if (on || upHover_ == a) {
+            QColor fill = on ? axes[a].color : text;
+            if (!on) fill.setAlpha(35);
+            p.setPen(Qt::NoPen);
+            p.setBrush(fill);
+            p.drawRoundedRect(r, 5, 5);
+        }
+        p.setPen(on ? QColor(Qt::white) : axes[a].color);
+        p.drawText(r, Qt::AlignCenter, on && up_[a] < 0.f ? QString("-") + axes[a].name : QString(axes[a].name));
+    }
 }
 
+void ViewCube::setUpAxis(const QVector3D& up) {
+    up_ = up;
+    update();
+}
+
+int ViewCube::upHit(const QPointF& p) const {
+    for (int a = 0; a < 3; ++a)
+        if (upRect(a).contains(p)) return a;
+    return -1;
+}
+
+bool ViewCube::event(QEvent* e) {
+    if (e->type() == QEvent::ToolTip) {
+        auto* h = static_cast<QHelpEvent*>(e);
+        const int a = upHit(h->pos());
+        const QString name = a < 0 ? QString() : QString(QChar('X' + a));
+        if (a < 0) QToolTip::hideText();
+        else if (std::abs(up_[a]) > 0.5f) QToolTip::showText(h->globalPos(), tx("Turn the model upside down"), this);
+        else QToolTip::showText(h->globalPos(), tx("Stand the model on its %1 axis and orbit around it").arg(name), this);
+        return true;
+    }
+    return QWidget::event(e);
+}
 
 void ViewCube::mouseMoveEvent(QMouseEvent* e) {
-    const Hit h = hitTest(e->position());
+    if (const int a = upHit(e->position()); a != upHover_) {
+        upHover_ = a;
+        update();
+    }
+    const Hit h = upHover_ >= 0 ? Hit{} : hitTest(e->position());
     if (h.face != hover_.face || h.zoneA != hover_.zoneA || h.zoneB != hover_.zoneB) {
         hover_ = h;
         update();
@@ -166,11 +216,18 @@ void ViewCube::mouseMoveEvent(QMouseEvent* e) {
 
 void ViewCube::leaveEvent(QEvent*) {
     hover_ = {};
+    upHover_ = -1;
     update();
 }
 
 void ViewCube::mousePressEvent(QMouseEvent* e) {
     if (e->button() != Qt::LeftButton) return;
+    if (const int a = upHit(e->position()); a >= 0) {
+        QVector3D up(0.f, 0.f, 0.f);
+        up[a] = up_[a] > 0.5f ? -1.f : 1.f;  // the current axis again: upside down
+        emit upAxisRequested(up);
+        return;
+    }
     const Hit h = hitTest(e->position());
     if (h.face >= 0) emit viewRequested(hitDirection(h));
 }

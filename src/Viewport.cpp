@@ -147,9 +147,16 @@ void main() {
 
 constexpr Qt::KeyboardModifiers kModMask = Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier;
 
-QQuaternion isoOrientation() {
-    const QVector3D back = QVector3D(0.612f, -0.612f, 0.5f).normalized();
-    const QVector3D right = QVector3D::crossProduct(QVector3D(0, 0, 1), back).normalized();
+// The number of the axis (0/1/2 = X/Y/Z) that an axis direction lies on.
+int axisIndex(const QVector3D& a) {
+    return std::abs(a.x()) > 0.5f ? 0 : (std::abs(a.y()) > 0.5f ? 1 : 2);
+}
+
+QQuaternion isoOrientation(const QVector3D& upAxis = QVector3D(0, 0, 1)) {
+    QVector3D side(0.f, 0.f, 0.f);
+    side[(axisIndex(upAxis) + 1) % 3] = 1.f;
+    const QVector3D back = (0.612f * side - 0.612f * QVector3D::crossProduct(upAxis, side) + 0.5f * upAxis).normalized();
+    const QVector3D right = QVector3D::crossProduct(upAxis, back).normalized();
     const QVector3D up = QVector3D::crossProduct(back, right);
     return QQuaternion::fromAxes(right, up, back);
 }
@@ -588,7 +595,10 @@ void Viewport::setModel(std::shared_ptr<Model> model, bool keepView, bool keepCa
     emit partSelected(selected_);
     pendingUpload_ = true;
     rebuildPlates();  // also sets the centre and radius used by "Fit"
-    if (!keepCam) orientation_ = isoOrientation();
+    if (!keepCam) {  // a newly opened model stands on Z again
+        changeUpAxis(QVector3D(0, 0, 1));
+        orientation_ = isoOrientation();
+    }
     if (isValid()) {
         makeCurrent();
         uploadModel();
@@ -956,24 +966,82 @@ void Viewport::fitToView() {
 }
 
 void Viewport::goHome() {
-    orientation_ = isoOrientation();
+    orientation_ = isoOrientation(upAxis_);
     fitToView();
 }
 
 void Viewport::setViewDirection(const QVector3D& towardsCamera) {
     const QVector3D back = towardsCamera.normalized();
-    // Looking straight along Z, Y is the up hint
-    const QVector3D hint = std::abs(back.z()) > 0.999f ? QVector3D(0, 1, 0) : QVector3D(0, 0, 1);
+    QVector3D hint = upAxis_;
+    if (std::abs(QVector3D::dotProduct(back, upAxis_)) > 0.999f) {  // straight from above or below (along Z: Y points up)
+        hint = QVector3D(0.f, 0.f, 0.f);
+        hint[(axisIndex(upAxis_) + 2) % 3] = 1.f;
+    }
     const QVector3D right = QVector3D::crossProduct(hint, back).normalized();
     const QVector3D up = QVector3D::crossProduct(back, right);
     // Turns there smoothly (like the view cube of NX), ending fitted to the model.
+    QVector3D target;
+    float distance;
+    fitValues(target, distance);
+    turnTo(QQuaternion::fromAxes(right, up, back).normalized(), target, distance);
+}
+
+void Viewport::turnTo(const QQuaternion& orientation, const QVector3D& target, float distance) {
     viewAnim_.stop();
     animFromQ_ = orientation_;
-    animToQ_ = QQuaternion::fromAxes(right, up, back).normalized();
+    animToQ_ = orientation;
     animFromT_ = target_;
+    animToT_ = target;
     animFromD_ = distance_;
-    fitValues(animToT_, animToD_);
+    animToD_ = distance;
     viewAnim_.start();
+}
+
+void Viewport::changeUpAxis(const QVector3D& up) {
+    if (up == upAxis_) return;
+    upAxis_ = up;
+    emit upAxisChanged(upAxis_);
+}
+
+void Viewport::setUpAxis(const QVector3D& up) {
+    changeUpAxis(up);
+    QVector3D target;
+    float distance;
+    fitValues(target, distance);
+    turnTo(isoOrientation(upAxis_), target, distance);
+}
+
+void Viewport::settleRoll(bool smooth) {
+    if (!rolled_) return;
+    rolled_ = false;
+    if (!controls_.turntable) return;  // free rotation: any angle is as good as another
+    // Rolled until an axis points (almost) straight up or down on the screen: stand the model exactly on that axis and
+    // orbit around it from now on. The current up axis is preferred. Axes that point at the viewer do not count.
+    QVector3D best(0.f, 0.f, 0.f);
+    float bestAngle = 12.f;
+    for (int a = 0; a < 3; ++a) {
+        QVector3D axis(0.f, 0.f, 0.f);
+        axis[a] = 1.f;
+        const float x = QVector3D::dotProduct(axis, cameraAxis(0)), y = QVector3D::dotProduct(axis, cameraAxis(1));
+        const float angle = float(qRadiansToDegrees(std::atan2(std::abs(x), std::abs(y))));
+        if (std::hypot(x, y) < 0.3f || angle >= bestAngle) continue;
+        // In a tilted view another axis can be a little closer to vertical than the one the model stands on.
+        const bool current = a == axisIndex(upAxis_);
+        best = current ? (y * upAxis_[a] < 0.f ? -upAxis_ : upAxis_) : (y < 0.f ? -axis : axis);
+        if (current) break;
+        bestAngle = angle;
+    }
+    if (best.isNull()) return;
+    changeUpAxis(best);
+    const QVector3D back = cameraAxis(2);
+    const QVector3D right = QVector3D::crossProduct(best, back).normalized();
+    const QQuaternion upright = QQuaternion::fromAxes(right, QVector3D::crossProduct(back, right), back).normalized();
+    if (smooth) {
+        turnTo(upright, target_, distance_);
+    } else {
+        orientation_ = upright;
+        emit orientationChanged(orientation_);
+    }
 }
 
 void Viewport::drawMeshes(const QMatrix4x4& mvp, const QMatrix4x4& view, bool transparentPass) {
@@ -1726,6 +1794,7 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
 
 // Starts (or switches to) a drag mode at `pos`: the point under the cursor becomes the pivot of an orbit or the depth of a pan.
 void Viewport::beginDrag(Drag mode, const QPoint& pos) {
+    if (mode != Drag::Roll) settleRoll(false);  // Ctrl released while the button is held: goes on as an orbit
     drag_ = mode;
     last_ = pos;
     pivotShown_ = false;
@@ -1733,7 +1802,7 @@ void Viewport::beginDrag(Drag mode, const QPoint& pos) {
     const bool found = drag_ != Drag::Zoom && drag_ != Drag::Roll && pickPoint(pos, hit);
     if (drag_ == Drag::Orbit) {
         pivot_ = found ? hit : center_;
-        orbitSign_ = cameraAxis(1).z() < 0.f ? -1.f : 1.f;
+        orbitSign_ = QVector3D::dotProduct(cameraAxis(1), upAxis_) < 0.f ? -1.f : 1.f;
     } else if (drag_ == Drag::Pan) {
         panDepth_ = found ? std::max(QVector3D::dotProduct(hit - eyePosition(), -cameraAxis(2)), distance_ * 1e-3f)
                           : distance_;
@@ -1773,13 +1842,14 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
         if (deg < -180.f) deg += 360.f;
         // The camera turns the opposite way to the picture; turning about the target keeps the middle of the view fixed.
         rotateAbout(target_, QQuaternion::fromAxisAndAngle(cameraAxis(2), deg));
+        rolled_ = true;
         break;
     }
     case Drag::Orbit: {
         const float k = 0.4f;
-        // Turntable: sideways turns around the vertical (Z) axis through the pivot, up/down tilts about the screen's
+        // Turntable: sideways turns around the up axis (Z unless changed) through the pivot, up/down tilts about the screen's
         // horizontal axis. Free: both about screen axes, which slowly tips the model when the mouse moves in circles.
-        const QVector3D yawAxis = controls_.turntable ? QVector3D(0, 0, 1) * orbitSign_ : cameraAxis(1);
+        const QVector3D yawAxis = controls_.turntable ? upAxis_ * orbitSign_ : cameraAxis(1);
         const QQuaternion r = QQuaternion::fromAxisAndAngle(yawAxis, -d.x() * k) *
                               QQuaternion::fromAxisAndAngle(cameraAxis(0), -d.y() * k);
         rotateAbout(pivot_, r);
@@ -1821,6 +1891,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
     if (e->button() == dragButton_) {
         drag_ = Drag::None;
         dragButton_ = Qt::NoButton;
+        settleRoll(true);
         if (pivotShown_) update();  // remove the pivot marker
         pivotShown_ = false;
     }
