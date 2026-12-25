@@ -8,7 +8,7 @@
 #include <vector>
 #include "StepLoader.h"
 
-// The tree at the left of the window: the open file with its assemblies and parts, and below it the background parts
+// The tree at the left, floating over the 3D view without a background of its own: the open file with its assemblies and parts, and below it the background parts
 // (Settings > Background Part), which can be put into named groups. An eye at the right of a row shows / hides it. The tree
 // only shows things and reports what the user does; MainWindow changes the view and the settings, then updates the tree.
 class PartsTree : public QTreeWidget {
@@ -43,10 +43,12 @@ public:
 
     Picked picked() const;
     int clickedKind(const QPoint& viewportPos) const;  // Kind of the row there, -1 for none
+    int contentHeight() const;                         // height of all unfolded rows, so the panel is no taller than that
     QString pickedName() const;                        // text of the selected row when it is the only one
 
 signals:
     void selectionEdited();  // by the user, in the tree
+    void contentHeightChanged();  // rows were added, removed, folded or unfolded
     void partsVisibility(const std::vector<int>& parts, bool show);
     void backgroundVisibility(const QStringList& paths, bool show);
     void allBackgroundVisibility(bool show);
@@ -62,6 +64,7 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent* e) override;
     void contextMenuEvent(QContextMenuEvent* e) override;
     void leaveEvent(QEvent* e) override;
+    void wheelEvent(QWheelEvent* e) override;
 
 private:
     enum Role { KindRole = Qt::UserRole, PartIndexRole, PathRole, KeyRole, HiddenRole, NoteRole };

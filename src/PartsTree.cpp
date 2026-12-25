@@ -1,5 +1,6 @@
 #include "PartsTree.h"
 
+#include <QApplication>
 #include <QContextMenuEvent>
 #include <QDir>
 #include <QFileInfo>
@@ -10,6 +11,7 @@
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QStyledItemDelegate>
+#include <QWheelEvent>
 #include <algorithm>
 
 #include "Icons.h"
@@ -41,12 +43,16 @@ PartsTree::PartsTree(QWidget* parent) : QTreeWidget(parent) {
     setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     setFocusPolicy(Qt::NoFocus);  // the arrow keys keep browsing files and moving the section plane
     viewport()->setMouseTracking(true);
-    setStyleSheet("QTreeWidget{background:palette(window);color:palette(window-text);font-size:13px;outline:0;"
+    viewport()->setAutoFillBackground(false);
+    viewport()->setCursor(Qt::ArrowCursor);
+    setStyleSheet("QTreeWidget{background:transparent;color:palette(window-text);font-size:13px;outline:0;"
                   "border:none;padding:6px 4px 6px 6px;}");
     connect(this, &QTreeWidget::itemSelectionChanged, this, &PartsTree::selectionEdited);
     auto remember = [this](bool open) {
         return [this, open](QTreeWidgetItem* item) {
-            if (!building_) open_[item->data(0, KeyRole).toString()] = open;
+            if (building_) return;
+            open_[item->data(0, KeyRole).toString()] = open;
+            emit contentHeightChanged();
         };
     };
     connect(this, &QTreeWidget::itemExpanded, this, remember(true));
@@ -115,7 +121,7 @@ void PartsTree::addNodes(QTreeWidgetItem* top, const Model& m, const QString& to
 }
 
 void PartsTree::setModel(std::shared_ptr<Model> model, const QString& fileName, const QString& filePath) {
-    const QSignalBlocker block(this);
+    QSignalBlocker block(this);
     building_ = true;
     hover_ = nullptr;
     delete fileItem_;
@@ -134,11 +140,13 @@ void PartsTree::setModel(std::shared_ptr<Model> model, const QString& fileName, 
         setOpen(fileItem_, true);
     }
     building_ = false;
+    block.unblock();
+    emit contentHeightChanged();
     viewport()->update();
 }
 
 void PartsTree::setBackground(const std::vector<BackgroundRow>& rows, bool shown) {
-    const QSignalBlocker block(this);
+    QSignalBlocker block(this);
     building_ = true;
     hover_ = nullptr;
     // Selected rows stay selected (found again by their keys).
@@ -196,6 +204,8 @@ void PartsTree::setBackground(const std::vector<BackgroundRow>& rows, bool shown
         for (QTreeWidgetItemIterator it(backgroundRoot_); *it; ++it)
             if (keys.contains((*it)->data(0, KeyRole).toString())) (*it)->setSelected(true);
     building_ = false;
+    block.unblock();
+    emit contentHeightChanged();
     doItemsLayout();
     verticalScrollBar()->setValue(scroll);
     viewport()->update();
@@ -267,19 +277,34 @@ QString PartsTree::pickedName() const {
     return items.size() == 1 ? items[0]->text(0) : QString();
 }
 
+int PartsTree::contentHeight() const {
+    auto rows = [](auto&& self, const QTreeWidgetItem* item) -> int {
+        int n = 1;
+        if (item->isExpanded())
+            for (int i = 0; i < item->childCount(); ++i) n += self(self, item->child(i));
+        return n;
+    };
+    int n = 0;
+    for (int i = 0; i < topLevelItemCount(); ++i) n += rows(rows, topLevelItem(i));
+    return n * kRowHeight + 12;  // + the space above and below (style sheet)
+}
+
 int PartsTree::clickedKind(const QPoint& pos) const {
     const QTreeWidgetItem* item = itemAt(pos);
     return item ? item->data(0, KindRole).toInt() : -1;
 }
 
 void PartsTree::selectItem(QTreeWidgetItem* item, bool add) {
-    const QSignalBlocker block(this);
+    QSignalBlocker block(this);
     if (!add) clearSelection();
     if (item) {
         const bool on = !add || !item->isSelected();
         setCurrentItem(item, 0, QItemSelectionModel::NoUpdate);  // where a later Shift + click starts
         item->setSelected(on);
-        if (isVisible()) scrollToItem(item);  // also unfolds the rows above it
+        for (QTreeWidgetItem* up = item->parent(); up; up = up->parent()) up->setExpanded(true);
+        block.unblock();
+        emit contentHeightChanged();  // first the new height, then scroll
+        if (isVisible()) scrollToItem(item);
     }
     viewport()->update();
 }
@@ -401,6 +426,28 @@ void PartsTree::leaveEvent(QEvent* e) {
     QTreeWidget::leaveEvent(e);
 }
 
+void PartsTree::wheelEvent(QWheelEvent* e) {
+    if (verticalScrollBar()->maximum() <= 0) {  // nothing to scroll: the wheel zooms the view behind
+        e->ignore();
+        return;
+    }
+    QTreeWidget::wheelEvent(e);
+    e->accept();  // not at the end of the list either: the view must not suddenly zoom
+}
+
+// Text and icons lie directly on the 3D picture, so they get a soft rim in the background colour: readable on a dark part, a
+// light part and the empty view alike.
+static void drawTextOnView(QPainter* p, const QRect& box, const QFont& font, const QString& text, const QColor& color,
+                           const QColor& rim) {
+    const QFontMetricsF fm(font);
+    QPainterPath path;
+    path.addText(QPointF(box.left(), box.top() + (box.height() + fm.ascent() - fm.descent()) / 2.0), font, text);
+    if (rim.isValid()) p->strokePath(path, QPen(rim, 3.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p->setPen(color);
+    p->setFont(font);
+    p->drawText(box, Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine, text);
+}
+
 // The whole row is drawn here, so it looks the same with every Windows style: a rounded bar when selected or under the
 // mouse, the folding arrow, the icon, the name and the eye.
 void PartsTree::drawRow(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const {
@@ -417,11 +464,32 @@ void PartsTree::drawRow(QPainter* p, const QStyleOptionViewItem& option, const Q
     const QRect row(0, option.rect.top(), viewport()->width(), option.rect.height());
     const QRect cell = visualRect(index);
     const QColor text = palette().color(selected ? QPalette::HighlightedText : QPalette::WindowText);
+    // Not the tree's own palette: its style sheet makes the background there transparent (black).
+    const QColor background = QApplication::palette().color(QPalette::Window);
+    // The rim, not needed on the bar of a selected or hovered row.
+    QColor rim;
+    if (!selected && !hovered) {
+        rim = background;
+        rim.setAlpha(200);
+    }
+    auto drawIcon = [&](const char* name, const QPoint& at, qreal opacity) {
+        if (rim.isValid()) {
+            QColor solid = rim;
+            solid.setAlpha(255);
+            p->setOpacity(0.35);
+            for (const QPoint& d : {QPoint(-1, 0), QPoint(1, 0), QPoint(0, -1), QPoint(0, 1)})
+                icon(name, solid).paint(p, QRect(at + d, QSize(16, 16)));
+        }
+        p->setOpacity(opacity);
+        icon(name, text).paint(p, QRect(at, QSize(16, 16)));
+    };
     p->save();
     p->setRenderHint(QPainter::Antialiasing);
     if (selected || hovered) {
+        QColor bar = palette().color(selected ? QPalette::Highlight : QPalette::Midlight);
+        bar.setAlpha(selected ? 235 : 215);
         p->setPen(Qt::NoPen);
-        p->setBrush(palette().color(selected ? QPalette::Highlight : QPalette::Midlight));
+        p->setBrush(bar);
         p->drawRoundedRect(row.adjusted(0, 1, 0, -1), 6, 6);
     }
     if (item->childCount() > 0) {
@@ -436,37 +504,38 @@ void PartsTree::drawRow(QPainter* p, const QStyleOptionViewItem& option, const Q
             arrow.lineTo(c + QPointF(2, 0));
             arrow.lineTo(c + QPointF(-2, 4));
         }
-        p->setOpacity(0.7);
-        p->setBrush(Qt::NoBrush);
-        p->setPen(QPen(text, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p->drawPath(arrow);
+        if (rim.isValid()) p->strokePath(arrow, QPen(rim, 4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->setOpacity(0.8);
+        p->strokePath(arrow, QPen(text, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     }
-    p->setOpacity(!dim ? 1.0 : selected ? 0.65 : 0.45);
     const char* name = "cube";
     if (kind == File) name = "file-3d";
     else if (kind == Assembly || (kind == BackgroundSub && item->childCount() > 0)) name = "packages";
     else if (kind == BackgroundRoot) name = "stack-2";
     else if (kind == Group) name = "folder";
     else if (kind == AddRow) name = "plus";
-    icon(name, text).paint(p, QRect(cell.left() + 3, cell.center().y() - 7, 16, 16));
+    const qreal strength = !dim ? 1.0 : selected ? 0.65 : 0.5;
+    drawIcon(name, QPoint(cell.left() + 3, cell.center().y() - 7), strength);
 
+    // Greyed text is mixed with the background colour instead of see-through, so its rim stays.
+    const QColor back = selected ? palette().color(QPalette::Highlight) : background;
+    const QColor ink(int(text.red() * strength + back.red() * (1 - strength)),
+                     int(text.green() * strength + back.green() * (1 - strength)),
+                     int(text.blue() * strength + back.blue() * (1 - strength)));
+    p->setOpacity(1.0);
     int right = row.right() - (hasEye(item) ? kEyeWidth : 6);
-    p->setPen(text);
     QFont f = font();
     const QString note = item->data(0, NoteRole).toString();
     if (!note.isEmpty()) {
         const int w = QFontMetrics(f).horizontalAdvance(note);
-        p->drawText(QRect(right - w, cell.top(), w, cell.height()), Qt::AlignVCenter | Qt::AlignLeft, note);
+        drawTextOnView(p, QRect(right - w, cell.top(), w + 2, cell.height()), f, note, ink, rim);
         right -= w + 8;
     }
     if (kind == File || kind == BackgroundRoot) f.setWeight(QFont::DemiBold);
-    p->setFont(f);
     const QRect label(cell.left() + 25, cell.top(), std::max(0, right - cell.left() - 25), cell.height());
-    p->drawText(label, Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine,
-                QFontMetrics(f).elidedText(item->text(0), Qt::ElideRight, label.width()));
-    if (hasEye(item)) {
-        p->setOpacity(hovered && hoverEye_ ? 1.0 : hidden || hovered || selected ? 0.75 : 0.35);
-        icon(hidden ? "eye-off" : "eye", text).paint(p, QRect(row.right() - kEyeWidth + 7, cell.center().y() - 7, 16, 16));
-    }
+    drawTextOnView(p, label, f, QFontMetrics(f).elidedText(item->text(0), Qt::ElideRight, label.width()), ink, rim);
+    if (hasEye(item))
+        drawIcon(hidden ? "eye-off" : "eye", QPoint(row.right() - kEyeWidth + 7, cell.center().y() - 7),
+                 hovered && hoverEye_ ? 1.0 : hidden || hovered || selected ? 0.8 : 0.5);
     p->restore();
 }

@@ -390,8 +390,11 @@ GitHub release `latest` ("Latest build") with `CADscout-<version>-windows.zip`. 
   Now the mesh shader also writes the surface point itself (`fragPos`, location 1) and `pickPoint`'s depth pass stores it in a
   second, RGBA32F picture of `pickFbo_` (draw buffers 0+1 only in that pass); the depth is the fallback. Test build: a flat face
   at Z = 80 read 79.81-79.97 before and exactly 80.00 after at scale 1.25 and 1.5.
-- Parts tree (0.16.0, user request; `src/PartsTree.*`, wired in `MainWindow::setupTree`): panel at the left, opened / closed with
-  the tab at its edge or T (`tree/visible`, `tree/width`). Top: the open file with `Model::nodes` (an only part or a top assembly
+- Parts tree (0.16.0, user request; `src/PartsTree.*`, wired in `MainWindow::setupTree`): at the left, opened / closed with
+  the tab next to it or T (`tree/visible`, `tree/width`). Since 0.17.0 (user request: block less of the screen) it is a child of the
+  viewport and floats over it without a background, only as tall as its rows (`layoutTree`, `contentHeight`), width by dragging
+  `WidthGrip`; text and icons have a soft rim in the window colour to stay readable on the model. Its own `palette()` has a
+  transparent (black) Window colour because of the style sheet: use `QApplication::palette()`. Top: the open file with `Model::nodes` (an only part or a top assembly
   named like the file has no row of its own). Below: "Background Parts" with groups, parts and the parts inside each file.
   The widget only reports (`selectionEdited`, `partsVisibility`, `backgroundVisibility`, ...); MainWindow changes the view / settings
   and gives the state back (`setPartStates`, `setBackground`). Rows are drawn by `drawRow` itself (same look in every Windows

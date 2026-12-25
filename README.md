@@ -56,10 +56,10 @@ General. Reopen CADscout to restore the Explorer menu and select it as your defa
 - **Disk cache:** compatible updates reuse saved models. Once the size limit is exceeded, the oldest
   unused entries go first. In Settings > Cache, choose **All models** under Minimum load time to include
   quick loads. Existing minimums are preserved when you update.
-- **Parts tree:** the panel at the left lists the open file's assemblies and parts and, below them, the background parts
+- **Parts tree:** at the left, over the 3D view and without a background of its own, it lists the open file's assemblies and parts and, below them, the background parts
   with their own parts. Click a row to highlight it in the view (Ctrl or Shift for several), use the eye to show or hide it,
   right-click for more. Several background parts can be put into a named group that is selected, hidden and set up as one.
-  The T key or the tab at the panel's edge opens and closes it.
+  The T key or the tab next to it opens and closes it; drag its right edge to change the width.
 - **Parts:** click a part to see its name and size; right-click to hide it, show only it or make it transparent.
 - **Sizes:** the model's size (W × D × H) in the status bar, in mm or inches.
 - **Snapshot:** Ctrl+C copies the view as a sharp picture with a transparent background.

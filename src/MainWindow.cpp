@@ -32,7 +32,6 @@
 #include <QSemaphore>
 #include <QSignalBlocker>
 #include <QSlider>
-#include <QSplitter>
 #include <QStyleHints>
 #include <QThread>
 #include <QTimer>
@@ -99,6 +98,30 @@ protected:
 
 private:
     Qt::Edges edges_;
+};
+
+// The right edge of the parts tree: drag it to make the tree wider or narrower. Only visible (as a thin line) under the mouse.
+class WidthGrip : public QWidget {
+public:
+    WidthGrip(QWidget* parent, std::function<void(int)> moved) : QWidget(parent), moved_(std::move(moved)) {
+        setCursor(Qt::SizeHorCursor);
+        setAttribute(Qt::WA_Hover);  // repainted when the mouse enters or leaves
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent* e) override { e->accept(); }
+    void mouseReleaseEvent(QMouseEvent* e) override { e->accept(); }
+    void mouseMoveEvent(QMouseEvent* e) override {
+        if (e->buttons() & Qt::LeftButton) moved_(mapToParent(e->pos()).x());
+    }
+    void paintEvent(QPaintEvent*) override {
+        if (!underMouse()) return;
+        QPainter p(this);
+        p.fillRect(QRect(width() / 2 - 1, 0, 2, height()), palette().color(QPalette::Highlight));
+    }
+
+private:
+    std::function<void(int)> moved_;
 };
 
 // Name of the open file in the middle of the top bar. It is shortened in the middle ("long_na...ame.step") when the window is
@@ -192,18 +215,14 @@ MainWindow::MainWindow() {
     connect(&watcher_, &QFileSystemWatcher::fileChanged, this, [this] { scheduleReload(); });
     setAcceptDrops(true);
 
-    auto* splitter = new QSplitter(Qt::Horizontal);
-    splitter_ = splitter;
-    splitter->setHandleWidth(1);
-    splitter->setChildrenCollapsible(false);
-    splitter->setStyleSheet("QSplitter::handle{background:palette(mid);}");
-    tree_ = new PartsTree;
-    treeWidth_ = std::clamp(QSettings().value("tree/width", 260).toInt(), 180, 900);
     viewport_ = new Viewport;
-    splitter->addWidget(tree_);
-    splitter->addWidget(viewport_);
-    splitter->setStretchFactor(0, 0);
-    splitter->setStretchFactor(1, 1);
+    // The parts tree floats over the view without a background, so the view keeps the whole width of the window.
+    tree_ = new PartsTree(viewport_);
+    treeWidth_ = std::clamp(QSettings().value("tree/width", 260).toInt(), 180, 900);
+    treeGrip_ = new WidthGrip(viewport_, [this](int x) {
+        treeWidth_ = std::clamp(x, 180, std::max(180, viewport_->width() * 2 / 3));
+        layoutTree();
+    });
     auto* central = new QWidget;
     auto* vbox = new QVBoxLayout(central);
     vbox->setContentsMargins(0, 0, 0, 0);
@@ -213,7 +232,7 @@ MainWindow::MainWindow() {
     toolbar_->setObjectName("topBar");
     toolbar_->setStyleSheet("#topBar{background:palette(window);border-bottom:1px solid palette(mid);}");
     vbox->addWidget(toolbar_);
-    vbox->addWidget(splitter, 1);
+    vbox->addWidget(viewport_, 1);
     setCentralWidget(central);
     viewport_->installEventFilter(this);
 
@@ -253,7 +272,7 @@ MainWindow::MainWindow() {
     treeBtn_->setToolTip(tx("Show/hide the parts tree (T)"));
     treeBtn_->setCursor(Qt::PointingHandCursor);
     treeBtn_->setFocusPolicy(Qt::NoFocus);
-    treeBtn_->setFixedSize(26, 56);
+    treeBtn_->setFixedSize(26, 40);
     treeBtn_->setStyleSheet(
         "QToolButton{border:1px solid palette(mid);border-left:none;border-top-right-radius:8px;"
         "border-bottom-right-radius:8px;background:palette(window);}"
@@ -610,14 +629,29 @@ void MainWindow::showTree() {
 
 
 void MainWindow::setTreeOpen(bool open) {
-    if (!open && !tree_->isHidden() && tree_->isVisible()) treeWidth_ = tree_->width();
     tree_->setVisible(open);
-    if (open) splitter_->setSizes({treeWidth_, std::max(200, splitter_->width() - treeWidth_)});
+    layoutTree();
     QSettings().setValue("tree/visible", open);
     refreshIcons();
 }
 
+void MainWindow::layoutTree() {
+    if (!cube_ || !treeBtn_) return;  // the window is still being built
+    // Only as tall as its rows, so everything below it belongs to the view; the view cube keeps its corner.
+    const int w = std::clamp(treeWidth_, 180, std::max(180, viewport_->width() * 2 / 3));
+    const int room = std::max(60, viewport_->height() - cube_->height() - 16);
+    tree_->setGeometry(0, 4, w, std::min(tree_->contentHeight(), room));
+    const bool open = !tree_->isHidden();
+    treeGrip_->setVisible(open);
+    treeGrip_->setGeometry(w - 1, tree_->y(), 7, tree_->height());
+    treeBtn_->move(open ? w + 8 : 0, 8);
+    tree_->raise();
+    treeGrip_->raise();
+    treeBtn_->raise();
+}
+
 void MainWindow::setupTree() {
+    connect(tree_, &PartsTree::contentHeightChanged, this, &MainWindow::layoutTree);
     connect(tree_, &PartsTree::selectionEdited, this, [this] { applyTreeSelection(true); });
     connect(tree_, &PartsTree::partsVisibility, this,
             [this](const std::vector<int>& parts, bool show) { viewport_->setPartsHidden(parts, !show); });
@@ -919,8 +953,7 @@ void MainWindow::addBackgroundFiles() {
 void MainWindow::layoutOverlays() {
     const int w = viewport_->width(), h = viewport_->height();
 
-    treeBtn_->move(0, (h - treeBtn_->height()) / 2);
-    treeBtn_->raise();
+    layoutTree();
 
     cube_->move(4, h - cube_->height() - 4);
     cube_->raise();
@@ -1184,7 +1217,6 @@ void MainWindow::uninstall() {
 void MainWindow::closeEvent(QCloseEvent* e) {
     if (!uninstalling_) {
         QSettings().setValue("window/geometry", saveGeometry());
-        if (!tree_->isHidden()) treeWidth_ = tree_->width();
         QSettings().setValue("tree/width", treeWidth_);
     }
     QMainWindow::closeEvent(e);

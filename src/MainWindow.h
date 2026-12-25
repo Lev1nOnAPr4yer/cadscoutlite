@@ -26,7 +26,6 @@ class QDoubleSpinBox;
 class QThread;
 class QToolButton;
 class PartsTree;
-class QSplitter;
 class QWidget;
 
 class MainWindow : public QMainWindow {
@@ -106,6 +105,7 @@ private:
     void applyTreeSelection(bool status);                 // highlights in the view what is selected in the tree
     void showPartStatus(int part);                        // status bar text for a selected part, -1 = the whole model
     void setTreeOpen(bool open);
+    void layoutTree();                                    // place and size of the tree over the view
     void showTreeMenu(int kind, const QPoint& globalPos);
     void showModelPartsMenu(const std::vector<int>& parts, const QString& title, const QPoint& globalPos);
     void showBackgroundMenu(const QStringList& paths, const QString& title, const QPoint& globalPos);
@@ -126,14 +126,14 @@ private:
     bool dark_ = false;
     Viewport* viewport_;
     PartsTree* tree_;
-    QSplitter* splitter_ = nullptr;
+    QWidget* treeGrip_ = nullptr;  // drag to change the width of the tree
     int treeWidth_ = 260;
     std::shared_ptr<Model> model_;
     QWidget* toolbar_;
     QToolButton* openBtn_;
     QToolButton* treeBtn_ = nullptr;
     QWidget* homePanel_;
-    ViewCube* cube_;
+    ViewCube* cube_ = nullptr;
     QLabel* popup_ = nullptr;  // small card shown next to a clicked plate or part (Bambu/Orca files)
     InfoPanel* infoPanel_ = nullptr;  // everything the file says besides geometry (3MF projects), in sections
     QToolButton* infoTab_ = nullptr;  // small tab at the top right that opens and closes the panel
