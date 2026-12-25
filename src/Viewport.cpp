@@ -505,28 +505,60 @@ void Viewport::setDarkTheme(bool dark) {
     update();
 }
 
-void Viewport::setPartHidden(int part, bool hide) {
-    if (!model_ || part < 0 || size_t(part) >= hidden_.size() || (hidden_[size_t(part)] == 1) == hide) return;
-    char& s = hidden_[size_t(part)];
-    if (s == 2) --transparentCount_;
-    hiddenWasTransparent_[size_t(part)] = hide && s == 2;  // shown again later, it is transparent again
-    s = hide ? 1 : 0;
-    hiddenCount_ += hide ? 1 : -1;
-    if (hide && selected_ == part) selectPart(-1);
+bool Viewport::anyHighlighted(const std::vector<int>& parts) const {
+    if (highlight_.empty()) return false;
+    std::vector<char> in(hidden_.size(), char(0));
+    for (int p : parts)
+        if (p >= 0 && size_t(p) < in.size()) in[size_t(p)] = 1;
+    return std::any_of(highlight_.begin(), highlight_.end(), [&](int p) { return size_t(p) < in.size() && in[size_t(p)]; });
+}
+
+void Viewport::setPartsHidden(const std::vector<int>& parts, bool hide) {
+    if (!model_) return;
+    bool changed = false;
+    for (int part : parts) {
+        if (part < 0 || size_t(part) >= hidden_.size() || (hidden_[size_t(part)] == 1) == hide) continue;
+        char& s = hidden_[size_t(part)];
+        char& was = hiddenWasTransparent_[size_t(part)];  // shown again later, it is transparent again
+        if (hide) {
+            if (s == 2) --transparentCount_;
+            was = s == 2;
+            s = 1;
+        } else {
+            s = was ? 2 : 0;
+            if (was) ++transparentCount_;
+            was = 0;
+        }
+        hiddenCount_ += hide ? 1 : -1;
+        changed = true;
+    }
+    if (!changed) return;
+    if (hide && anyHighlighted(parts)) selectPart(-1);
+    wheelValid_ = false;
+    emit partStatesChanged();
     update();
 }
 
-void Viewport::showOnlyPart(int part) {
-    if (!model_ || part < 0 || size_t(part) >= hidden_.size()) return;
-    for (size_t i = 0; i < hidden_.size(); ++i) hiddenWasTransparent_[i] = hidden_[i] == 2 || (hidden_[i] == 1 && hiddenWasTransparent_[i]);
-    // The part shown keeps its own look (a transparent part stays transparent).
-    const char keep = hiddenWasTransparent_[size_t(part)] ? 2 : 0;
-    std::fill(hidden_.begin(), hidden_.end(), char(1));
-    hidden_[size_t(part)] = keep;
-    hiddenWasTransparent_[size_t(part)] = 0;
-    hiddenCount_ = int(hidden_.size()) - 1;
-    transparentCount_ = keep == 2 ? 1 : 0;
-    if (selected_ != part) selectPart(-1);
+void Viewport::showOnlyParts(const std::vector<int>& parts) {
+    if (!model_) return;
+    std::vector<char> keep(hidden_.size(), char(0));
+    for (int p : parts)
+        if (p >= 0 && size_t(p) < keep.size()) keep[size_t(p)] = 1;
+    if (std::find(keep.begin(), keep.end(), char(1)) == keep.end()) return;
+    hiddenCount_ = 0;
+    transparentCount_ = 0;
+    for (size_t i = 0; i < hidden_.size(); ++i) {
+        const bool glass = hidden_[i] == 2 || (hidden_[i] == 1 && hiddenWasTransparent_[i]);
+        // The parts shown keep their own look (a transparent part stays transparent).
+        hidden_[i] = keep[i] ? (glass ? 2 : 0) : 1;
+        hiddenWasTransparent_[i] = !keep[i] && glass;
+        if (!keep[i]) ++hiddenCount_;
+        else if (glass) ++transparentCount_;
+    }
+    if (std::any_of(highlight_.begin(), highlight_.end(), [&](int p) { return size_t(p) >= keep.size() || !keep[size_t(p)]; }))
+        selectPart(-1);
+    wheelValid_ = false;
+    emit partStatesChanged();
     update();
 }
 
@@ -538,16 +570,24 @@ void Viewport::showAllParts() {
         hiddenWasTransparent_[i] = 0;
     }
     hiddenCount_ = 0;
+    emit partStatesChanged();
     update();
 }
 
-void Viewport::setPartTransparent(int part, bool on) {
-    if (!model_ || part < 0 || size_t(part) >= hidden_.size()) return;
-    char& s = hidden_[size_t(part)];
-    if (s == 1 || (s == 2) == on) return;
-    s = on ? 2 : 0;
-    transparentCount_ += on ? 1 : -1;
-    if (on && selected_ == part) selectPart(-1);
+void Viewport::setPartsTransparent(const std::vector<int>& parts, bool on) {
+    if (!model_) return;
+    bool changed = false;
+    for (int part : parts) {
+        if (part < 0 || size_t(part) >= hidden_.size()) continue;
+        char& s = hidden_[size_t(part)];
+        if (s == 1 || (s == 2) == on) continue;
+        s = on ? 2 : 0;
+        transparentCount_ += on ? 1 : -1;
+        changed = true;
+    }
+    if (!changed) return;
+    if (on && anyHighlighted(parts)) selectPart(-1);
+    emit partStatesChanged();
     update();
 }
 
@@ -556,6 +596,7 @@ void Viewport::makeAllSolid() {
         if (s == 2) s = 0;
     std::fill(hiddenWasTransparent_.begin(), hiddenWasTransparent_.end(), char(0));
     transparentCount_ = 0;
+    emit partStatesChanged();
     update();
 }
 
@@ -600,6 +641,13 @@ void Viewport::setModel(std::shared_ptr<Model> model, bool keepView, bool keepCa
     selected_ = -1;
     for (size_t i = 0; selNth >= 0 && i < count; ++i)
         if (model_->parts[i].name == selName && selNth-- == 0 && hidden_[i] != 1) selected_ = int(i);
+    highlight_.clear();
+    if (selected_ >= 0) highlight_.push_back(selected_);
+    for (auto& r : refs_) {
+        r->lit = false;
+        r->litParts.clear();
+    }
+    emit partStatesChanged();
     emit partSelected(selected_);
     pendingUpload_ = true;
     rebuildPlates();  // also sets the centre and radius used by "Fit"
@@ -636,8 +684,6 @@ QImage Viewport::grabTransparentImage(int scale, bool* nothingVisible) {
     {
         QOpenGLFramebufferObject fbo(size, format);
         if (fbo.isValid()) {
-            const int keepSelected = selected_;
-            selected_ = -1;
             transparentExport_ = true;
             fbo.bind();
             glViewport(0, 0, size.width(), size.height());
@@ -647,7 +693,6 @@ QImage Viewport::grabTransparentImage(int scale, bool* nothingVisible) {
             exportEdgeWidth_ = 1;
             fbo.release();
             transparentExport_ = false;
-            selected_ = keepSelected;
             image = fbo.toImage(true).convertToFormat(QImage::Format_ARGB32_Premultiplied);
         }
     }
@@ -1092,6 +1137,9 @@ void Viewport::drawMeshes(const QMatrix4x4& mvp, const QMatrix4x4& view, bool tr
     meshProg_.release();
 }
 
+// The colour of a selected part.
+static QVector3D highlighted(const QVector3D& color) { return color * 0.3f + QVector3D(1.f, 0.55f, 0.1f) * 0.7f; }
+
 float Viewport::refAlpha(const RefMesh& r) const { return r.opacity < 0.f ? refOpacity_ : r.opacity; }
 
 void Viewport::drawRefMeshes(const QMatrix4x4& mvp, const QMatrix4x4& view, RefPass pass) {
@@ -1104,8 +1152,9 @@ void Viewport::drawRefMeshes(const QMatrix4x4& mvp, const QMatrix4x4& view, RefP
         const bool solid = a >= 0.995f;
         if ((pass == RefPass::Solid && !solid) || (pass == RefPass::SeeThrough && solid)) continue;
         meshProg_.setUniformValue("uAlpha", pass == RefPass::SeeThrough ? a : 1.f);
+        const bool lit = r->lit && r->litParts.empty() && !transparentExport_;
         for (auto& g : r->gpu) {
-            meshProg_.setUniformValue("uColor", g->color);
+            meshProg_.setUniformValue("uColor", lit ? highlighted(g->color) : g->color);
             g->vao.bind();
             glDrawElements(GL_TRIANGLES, g->indexCount, GL_UNSIGNED_INT, nullptr);
             g->vao.release();
@@ -1239,22 +1288,34 @@ void Viewport::renderScene() {
     glPolygonOffset(1.f, 1.f);
     drawMeshes(mvp, view);
     if (refSolid) drawRefMeshes(mvp, view, RefPass::Solid);
-    // The selected part is highlighted, also when it is transparent (selected with a right click); hidden parts are not.
-    if (selected_ >= 0 && model_ && size_t(selected_) < model_->parts.size() &&
-        !(size_t(selected_) < hidden_.size() && hidden_[size_t(selected_)] == 1)) {
+    // The selected parts are highlighted, also when they are transparent (selected with a right click or in the tree);
+    // hidden parts are not. Selected parts inside a background part likewise (a whole background part: drawRefMeshes and
+    // the see-through drawing below).
+    const bool refLit = refShown() && std::any_of(refs_.begin(), refs_.end(), [](const auto& r) { return r->lit && !r->litParts.empty(); });
+    if (!transparentExport_ && ((model_ && !highlight_.empty()) || refLit)) {
         glDepthFunc(GL_LEQUAL);
         meshProg_.bind();
         meshProg_.setUniformValue("uMvp", mvp);
         meshProg_.setUniformValue("uNormalMat", view.normalMatrix());
-        const QVector3D hl(1.f, 0.55f, 0.1f);
-        for (const PartRange& r : model_->parts[size_t(selected_)].ranges) {
-            GpuBatch& g = *gpu_[size_t(r.batch)];
-            meshProg_.setUniformValue("uColor", g.color * 0.3f + hl * 0.7f);
-            g.vao.bind();
-            glDrawElements(GL_TRIANGLES, int(r.count), GL_UNSIGNED_INT,
-                           reinterpret_cast<void*>(uintptr_t(r.start) * sizeof(uint32_t)));
-            g.vao.release();
-        }
+        auto drawLit = [&](const Model& m, std::vector<std::unique_ptr<GpuBatch>>& gpu, int part) {
+            if (part < 0 || size_t(part) >= m.parts.size()) return;
+            for (const PartRange& r : m.parts[size_t(part)].ranges) {
+                if (r.batch < 0 || size_t(r.batch) >= gpu.size()) continue;
+                GpuBatch& g = *gpu[size_t(r.batch)];
+                meshProg_.setUniformValue("uColor", highlighted(g.color));
+                g.vao.bind();
+                glDrawElements(GL_TRIANGLES, int(r.count), GL_UNSIGNED_INT,
+                               reinterpret_cast<void*>(uintptr_t(r.start) * sizeof(uint32_t)));
+                g.vao.release();
+            }
+        };
+        if (model_)
+            for (int part : highlight_)
+                if (size_t(part) >= hidden_.size() || hidden_[size_t(part)] != 1) drawLit(*model_, gpu_, part);
+        if (refLit)
+            for (auto& r : refs_)
+                if (r->lit)
+                    for (int part : r->litParts) drawLit(*r->model, r->gpu, part);
         meshProg_.release();
         glDepthFunc(GL_LESS);
     }
@@ -1388,7 +1449,9 @@ void Viewport::renderScene() {
         // singlePass (into an empty picture of its own): one drawing that keeps only the nearest surface's colour, stored
         // premultiplied, instead of a depth drawing followed by a colour drawing.
         auto drawItem = [&](const Glass& g, bool frontSkin, bool singlePass = false) {
-            const float alpha = g.ref ? refAlpha(*g.ref) : 0.25f;
+            const bool lit = g.ref && g.ref->lit && g.ref->litParts.empty() && !transparentExport_;
+            // A selected background part is tinted in the highlight colour, and never so faint that it cannot be seen.
+            const float alpha = !g.ref ? 0.25f : lit ? std::max(refAlpha(*g.ref), 0.4f) : refAlpha(*g.ref);
             auto surfaces = [&] {
                 meshProg_.bind();
                 meshProg_.setUniformValue("uMvp", mvp);
@@ -1396,7 +1459,7 @@ void Viewport::renderScene() {
                 meshProg_.setUniformValue("uAlpha", alpha);
                 if (g.ref) {
                     for (auto& b : g.ref->gpu) {
-                        meshProg_.setUniformValue("uColor", b->color);
+                        meshProg_.setUniformValue("uColor", lit ? highlighted(b->color) : b->color);
                         b->vao.bind();
                         glDrawElements(GL_TRIANGLES, b->indexCount, GL_UNSIGNED_INT, nullptr);
                         b->vao.release();
@@ -1646,11 +1709,12 @@ QVector3D Viewport::unproject(const QPoint& pos, float ndcZ) const {
     return ok ? inv.map(QVector3D(x, y, ndcZ)) : target_;
 }
 
-bool Viewport::pickPoint(const QPoint& pos, QVector3D& world, int* part, bool includeTransparent) {
+bool Viewport::pickPoint(const QPoint& pos, QVector3D& world, int* part, bool includeTransparent, int* ref) {
     // The background part is never picked as a part, but its surface counts for orbiting and zooming (part == nullptr).
     const bool refDepth = refShown() && refHasSurfaces();
-    if (gpu_.empty() && !(refDepth && !part)) return false;
     if (part) *part = -1;
+    if (ref) *ref = -1;
+    if (gpu_.empty() && !(refDepth && (!part || ref))) return false;
     makeCurrent();
     const qreal dpr = devicePixelRatioF();
     const QSize px(int(width() * dpr), int(height() * dpr));
@@ -1677,17 +1741,25 @@ bool Viewport::pickPoint(const QPoint& pos, QVector3D& world, int* part, bool in
     glEnable(GL_DEPTH_TEST);
     const QMatrix4x4 view = viewMatrix();
     const QMatrix4x4 mvp = projMatrix() * view;
-    int id = 0;
-    if (part && model_) {
-        // Flat-colour pass where each part's colour encodes its index
+    uint32_t id = 0;
+    const size_t partCount = model_ ? model_->parts.size() : 0;
+    if (part) {
+        // Flat-colour pass where each part's colour encodes its index (background parts come after the model's parts)
         lineProg_.bind();
         lineProg_.setUniformValue("uMvp", mvp);
-        for (size_t i = 0; i < model_->parts.size(); ++i) {
-            // Hidden parts cannot be clicked; transparent ones only with a right click.
-            if (i < hidden_.size() && (hidden_[i] == 1 || (hidden_[i] == 2 && !includeTransparent))) continue;
-            const uint32_t k = uint32_t(i) + 1;
+        auto setId = [&](uint32_t k) {
             lineProg_.setUniformValue("uColor", QVector3D(float(k & 255) / 255.f, float((k >> 8) & 255) / 255.f,
                                                           float((k >> 16) & 255) / 255.f));
+        };
+        auto readId = [&] {
+            unsigned char rgba[4] = {0, 0, 0, 0};
+            glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+            return uint32_t(rgba[0]) | (uint32_t(rgba[1]) << 8) | (uint32_t(rgba[2]) << 16);
+        };
+        for (size_t i = 0; i < partCount; ++i) {
+            // Hidden parts cannot be clicked; transparent ones only with a right click.
+            if (i < hidden_.size() && (hidden_[i] == 1 || (hidden_[i] == 2 && !includeTransparent))) continue;
+            setId(uint32_t(i) + 1);
             for (const PartRange& r : model_->parts[i].ranges) {
                 GpuBatch& g = *gpu_[size_t(r.batch)];
                 g.vao.bind();
@@ -1696,22 +1768,26 @@ bool Viewport::pickPoint(const QPoint& pos, QVector3D& world, int* part, bool in
                 g.vao.release();
             }
         }
-        // An opaque background part hides the parts behind it from clicks (it is drawn with "no part", 0).
-        if (refDepth) {
-            lineProg_.setUniformValue("uColor", QVector3D(0.f, 0.f, 0.f));
-            for (auto& r : refs_) {
-                if (refAlpha(*r) < 0.995f) continue;  // see-through parts let clicks pass
-                for (auto& g : r->gpu) {
+        // An opaque background part hides the parts behind it from clicks; see-through ones let clicks pass and are only
+        // found where nothing else is.
+        auto drawRefIds = [&](bool solid) {
+            for (size_t i = 0; i < refs_.size(); ++i) {
+                if ((refAlpha(*refs_[i]) >= 0.995f) != solid) continue;
+                setId(uint32_t(partCount + i) + 1);
+                for (auto& g : refs_[i]->gpu) {
                     g->vao.bind();
                     glDrawElements(GL_TRIANGLES, g->indexCount, GL_UNSIGNED_INT, nullptr);
                     g->vao.release();
                 }
             }
+        };
+        if (refDepth) drawRefIds(true);
+        id = readId();
+        if (refDepth && ref && id == 0) {
+            drawRefIds(false);
+            id = readId();
         }
         lineProg_.release();
-        unsigned char rgba[4] = {0, 0, 0, 0};
-        glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-        id = rgba[0] | (rgba[1] << 8) | (rgba[2] << 16);
     } else {
         drawMeshes(mvp, view);
         if (refDepth) drawRefMeshes(mvp, view, RefPass::All);
@@ -1731,7 +1807,8 @@ bool Viewport::pickPoint(const QPoint& pos, QVector3D& world, int* part, bool in
     doneCurrent();
 
     if (depth >= 1.f) return false;
-    if (part && id > 0) *part = id - 1;
+    if (part && id > 0 && id <= partCount) *part = int(id) - 1;
+    if (ref && id > partCount && id - partCount <= refs_.size()) *ref = int(id - partCount) - 1;
     if (surface[3] > 0.5f) world = QVector3D(surface[0], surface[1], surface[2]);
     else world = unproject(pos, depth * 2.f - 1.f);
     return true;
@@ -1756,10 +1833,18 @@ int Viewport::plateAt(const QPoint& pos) const {
     return -1;
 }
 
-void Viewport::selectAt(const QPoint& pos) {
+void Viewport::selectAt(const QPoint& pos, bool add) {
     QVector3D w;
-    int part = -1;
-    pickPoint(pos, w, &part);
+    int part = -1, ref = -1;
+    pickPoint(pos, w, &part, false, &ref);
+    if (add) {
+        if (part >= 0 || ref >= 0) emit addClicked(part, ref);
+        return;
+    }
+    if (part < 0 && ref >= 0) {
+        emit backgroundClicked(ref);
+        return;
+    }
     selectPart(part);
     if (part >= 0) {
         emit partClicked(part, pos);
@@ -1771,8 +1856,20 @@ void Viewport::selectAt(const QPoint& pos) {
 
 void Viewport::selectPart(int part) {
     if (!model_ || part >= int(model_->parts.size())) part = -1;
-    selected_ = part;
+    setSelection(part >= 0 ? std::vector<int>{part} : std::vector<int>{}, {});
     emit partSelected(part);
+}
+
+void Viewport::setSelection(const std::vector<int>& parts, const std::vector<RefSelection>& refs) {
+    highlight_.clear();
+    for (int p : parts)
+        if (model_ && p >= 0 && size_t(p) < model_->parts.size()) highlight_.push_back(p);
+    selected_ = highlight_.size() == 1 && refs.empty() ? highlight_[0] : -1;
+    for (auto& r : refs_) {
+        const auto it = std::find_if(refs.begin(), refs.end(), [&](const RefSelection& s) { return s.model == r->model; });
+        r->lit = it != refs.end();
+        r->litParts = r->lit ? it->parts : std::vector<int>{};
+    }
     update();
 }
 
@@ -1802,9 +1899,11 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
     emit pressed();
     viewAnim_.stop();  // the user takes over from a view cube turn
     wheelValid_ = false;
-    if (e->button() == Qt::LeftButton && (e->modifiers() & kModMask) == 0) {
+    const auto held = e->modifiers() & kModMask;
+    if (e->button() == Qt::LeftButton && (held == 0 || held == Qt::ControlModifier)) {
         pressPos_ = e->pos();
         leftPressed_ = true;
+        leftAdds_ = held == Qt::ControlModifier;  // Ctrl + click (without dragging) adds to the selection
     }
     if (e->button() == Qt::RightButton && (e->modifiers() & kModMask) == 0) {  // a click (not a drag) opens a menu
         rightPressPos_ = e->pos();
@@ -1903,18 +2002,19 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
 void Viewport::mouseReleaseEvent(QMouseEvent* e) {
     if (e->button() == Qt::LeftButton && leftPressed_) {
         leftPressed_ = false;
-        if ((e->pos() - pressPos_).manhattanLength() < 4) selectAt(e->pos());
+        if ((e->pos() - pressPos_).manhattanLength() < 4) selectAt(e->pos(), leftAdds_);
     }
     if (e->button() == Qt::RightButton && rightPressed_) {
         rightPressed_ = false;
         if ((e->pos() - rightPressPos_).manhattanLength() < 4) {
             QVector3D world;
-            int part = -1;
+            int part = -1, ref = -1;
             // Like a left click the right click passes through transparent parts, so the solid parts behind them can be
             // reached. Only where nothing solid is behind it does it reach the transparent part itself (to make it solid).
-            if (!model_ || !pickPoint(e->pos(), world, &part)) part = -1;
+            if (!pickPoint(e->pos(), world, &part, false, &ref)) part = -1;
             if (part < 0 && model_ && transparentCount_ > 0 && !pickPoint(e->pos(), world, &part, true)) part = -1;
-            emit contextRequested(part, e->pos());
+            if (part < 0 && ref >= 0) emit backgroundContextRequested(ref, e->pos());
+            else emit contextRequested(part, e->pos());
         }
     }
     if (e->button() == dragButton_) {

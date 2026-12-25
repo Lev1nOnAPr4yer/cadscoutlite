@@ -29,8 +29,9 @@ public:
     // versions of the same part can be compared from the same angle.
     void setModel(std::shared_ptr<Model> model, bool keepView = false, bool keepCamera = false);
     // Background parts: models that are always drawn with the open one, in their own files' coordinates, so different
-    // versions of a part can be seen against the parts they mount to. They cannot be clicked (clicks go to the open model),
-    // and below full opacity they are see-through. Models already shown keep their graphics card copy (no new upload).
+    // versions of a part can be seen against the parts they mount to. Clicks go to the open model first (through see-through
+    // background parts); where it is not hit, backgroundClicked reports the background part. Below full opacity they are
+    // see-through. Models already shown keep their graphics card copy (no new upload).
     struct BackgroundShape {
         std::shared_ptr<Model> model;
         float opacity = -1.f;  // 0.05..1 for its own opacity; below 0: the shared opacity (setBackgroundOpacity)
@@ -53,15 +54,25 @@ public:
     bool edgesVisible() const { return showEdges_; }
     bool perspectiveEnabled() const { return perspective_; }
     bool hasModel() const { return model_ != nullptr; }
-    void selectAt(const QPoint& pos);
-    void selectPart(int part);
+    void selectAt(const QPoint& pos, bool add = false);  // add (Ctrl): only reports the click (addClicked)
+    void selectPart(int part);  // the only highlighted part; -1 clears the selection
+    // Highlights several parts of the open model and background parts (from the parts tree). Does not emit partSelected.
+    struct RefSelection {
+        std::shared_ptr<Model> model;  // a background part
+        std::vector<int> parts;        // only these parts of it; empty: all of it
+    };
+    void setSelection(const std::vector<int>& parts, const std::vector<RefSelection>& refs);
     // Hidden parts are not drawn, picked or copied; a new model shows everything again.
-    void setPartHidden(int part, bool hidden);
-    void showOnlyPart(int part);
+    void setPartHidden(int part, bool hidden) { setPartsHidden({part}, hidden); }
+    void setPartsHidden(const std::vector<int>& parts, bool hidden);
+    void showOnlyPart(int part) { showOnlyParts({part}); }
+    void showOnlyParts(const std::vector<int>& parts);
     void showAllParts();
     int hiddenCount() const { return hiddenCount_; }
     // Transparent parts are see-through and cannot be clicked, so the parts behind them can be picked.
-    void setPartTransparent(int part, bool on);
+    void setPartTransparent(int part, bool on) { setPartsTransparent({part}, on); }
+    void setPartsTransparent(const std::vector<int>& parts, bool on);
+    const std::vector<char>& partStates() const { return hidden_; }  // per part: 0 solid, 1 hidden, 2 transparent
     void makeAllSolid();
     int transparentCount() const { return transparentCount_; }
     int selectedPart() const { return selected_; }
@@ -95,7 +106,12 @@ signals:
     void orientationChanged(const QQuaternion& camToWorld);
     void upAxisChanged(const QVector3D& up);
     void partSelected(int part);  // -1 when the selection is cleared
+    void partStatesChanged();     // parts were hidden, shown or made transparent (or another model is shown)
     void contextRequested(int part, const QPoint& pos);  // right click without dragging; part -1 = empty space
+    // Background parts: index into the list given to setBackgroundModels (without its empty entries).
+    void backgroundClicked(int index);
+    void backgroundContextRequested(int index, const QPoint& pos);
+    void addClicked(int part, int background);  // Ctrl + click on a part or a background part (the other one is -1)
     void graphicsFailed(const QString& message);  // the graphics driver could not build the shaders
 
 protected:
@@ -153,6 +169,8 @@ private:
         std::shared_ptr<Model> model;
         float opacity = -1.f;  // own opacity, below 0 = shared
         bool edges = true;
+        bool lit = false;            // highlighted (selected in the parts tree) ...
+        std::vector<int> litParts;   // ... but only these parts of it; empty: all of it
         bool uploaded = false;
         std::vector<std::unique_ptr<GpuBatch>> gpu;
         QOpenGLVertexArrayObject edgeVao;
@@ -175,7 +193,9 @@ private:
 
     // Returns true and the world position of the surface under the widget position.
     // Transparent parts are skipped (clicks go to the parts behind them) unless includeTransparent is set (right click).
-    bool pickPoint(const QPoint& pos, QVector3D& world, int* part = nullptr, bool includeTransparent = false);
+    // ref: also find the background part under the cursor where no part of the open model is hit (index into refs_, or -1).
+    bool pickPoint(const QPoint& pos, QVector3D& world, int* part = nullptr, bool includeTransparent = false,
+                   int* ref = nullptr);
     QVector3D unproject(const QPoint& pos, float ndcZ) const;
     void scaleAbout(const QVector3D& p, float factor);
     void rotateAbout(const QVector3D& p, const QQuaternion& r);
@@ -295,9 +315,12 @@ private:
     float animFromD_ = 1.f, animToD_ = 1.f;
     void fitValues(QVector3D& target, float& distance) const;  // where fitToView puts the camera
     float panDepth_ = 1.f;
-    int selected_ = -1;
+    int selected_ = -1;           // the selected part when it is the only one, else -1
+    std::vector<int> highlight_;  // all highlighted parts of the open model
+    bool anyHighlighted(const std::vector<int>& parts) const;
     QPoint pressPos_;
     bool leftPressed_ = false;
+    bool leftAdds_ = false;
     // Zooming with the wheel keeps the point under the cursor fixed, so that point is only looked up once per burst
     // of wheel events (the look-up renders the model).
     bool wheelValid_ = false;

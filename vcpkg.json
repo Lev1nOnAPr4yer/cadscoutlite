@@ -1,6 +1,6 @@
 {
   "name": "cadscout",
-  "version-string": "0.15.2",
+  "version-string": "0.16.0",
   "dependencies": [
     { "name": "opencascade", "default-features": false, "features": ["rapidjson"] },
     "qtsvg",

@@ -46,7 +46,7 @@ General. Reopen CADscout to restore the Explorer menu and select it as your defa
   plane (in whole steps, 20 mm by default), Flip keeps the other side, and cut solids show a filled face.
 - **Probe:** press "." to see the X / Y / Z coordinates of the point under the mouse.
 - **Compare versions:** the Left/Right arrow keys keep the camera angle when they open the next file, and
-  **background parts** (a list in Settings > Background Part, or "Add as Background Part" in the file name menu) stay in
+  **background parts** (added in the parts tree, in Settings > Background Part, or with "Add as Background Part" in the file name menu) stay in
   the view whatever file is open, at a shared opacity or one per part, with or without their edge lines; the B key
   shows or hides them. Background parts have their own disk cache. Orbiting, panning and zooming keep
   the same resolution as the still view.
@@ -56,6 +56,10 @@ General. Reopen CADscout to restore the Explorer menu and select it as your defa
 - **Disk cache:** compatible updates reuse saved models. Once the size limit is exceeded, the oldest
   unused entries go first. In Settings > Cache, choose **All models** under Minimum load time to include
   quick loads. Existing minimums are preserved when you update.
+- **Parts tree:** the panel at the left lists the open file's assemblies and parts and, below them, the background parts
+  with their own parts. Click a row to highlight it in the view (Ctrl or Shift for several), use the eye to show or hide it,
+  right-click for more. Several background parts can be put into a named group that is selected, hidden and set up as one.
+  The T key or the tab at the panel's edge opens and closes it.
 - **Parts:** click a part to see its name and size; right-click to hide it, show only it or make it transparent.
 - **Sizes:** the model's size (W × D × H) in the status bar, in mm or inches.
 - **Snapshot:** Ctrl+C copies the view as a sharp picture with a transparent background.

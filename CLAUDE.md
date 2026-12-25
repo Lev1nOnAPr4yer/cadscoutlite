@@ -18,7 +18,7 @@ and OpenCASCADE 8 (reads CAD files and turns surfaces into triangles). Libraries
   icon-only toolbar, view cube in the bottom-left corner (since 0.7.0), section view button in the bottom-right corner
   (0.10.0; the Snapshot, Isometric and Perspective buttons that were there were removed on the user's request: Ctrl+C and the
   file name menu still make snapshots, the cube gives the standard views, and perspective is Settings > General "View",
-  `view/perspective`, default off = parallel). The assembly tree, Fit and Edges
+  `view/perspective`, default off = parallel). Parts tree at the left (0.16.0, see Notes). The Fit and Edges
   buttons are still created by the code but hidden (left from the shared edition code).
   Windows snapping (0.11.2, user: dragging to the top edge did not maximize): Qt gives a frameless window only `WS_POPUP`, and
   Windows snaps only resizable windows, so `WindowsIntegration::allowSnapping` adds `WS_THICKFRAME | WS_MAXIMIZEBOX |
@@ -278,7 +278,7 @@ GitHub release `latest` ("Latest build") with `CADscout-<version>-windows.zip`. 
      choose another file, minus = remove; "Add Part..." adds one or more), a shared opacity 5-100 % and a shared "show" switch.
      Since 0.9.0 (user request) each row has a second line: "Own opacity" (checkbox + slider 5-100 %, used instead of the
      shared one) and "Show edges" (edges of that part on/off; they annoyed the user because they do not fade with the opacity
-     and show through see-through parts). QSettings array `background/parts` (`path`, `ownOpacity`, `opacity`, `edges`;
+     and show through see-through parts). QSettings array `background/parts` (`path`, `ownOpacity`, `opacity`, `edges`, `visible`, `group`;
      `loadBackgroundParts` / `saveBackgroundParts` in `BackgroundParts.h`, which move the older `background/paths` list
      (0.5-0.8) and single `background/path` (0.4) into it), `background/opacity` (shared, percent, default 40),
      `background/visible`. `Viewport::BackgroundShape` / `RefMesh` carry the per-part opacity (-1 = shared) and edge switch. Key B shows/hides all
@@ -292,7 +292,7 @@ GitHub release `latest` ("Latest build") with `CADscout-<version>-windows.zip`. 
      the other (`lockReading`, a mutex in `MainWindow.cpp`, because the CAD readers keep global settings); cache saves share
      one mutex (`g_saving`). `Viewport::setBackgroundModels` keeps one `RefMesh` (own GPU buffers) per model and reuses the
      ones already uploaded. Parts at 100 % are drawn like solid parts (and block clicks to parts behind them); parts below 100 % are
-     drawn as "glass" (see below), edges at the part's own opacity (1.5x before 0.9.0). Never selectable, but their
+     drawn as "glass" (see below), edges at the part's own opacity (1.5x before 0.9.0). Selectable since 0.16.0 (see Parts tree), and their
      surfaces count for the orbit pivot and wheel zoom (`pickPoint` without part). Clip planes and the zoom limits use the
      sphere around the open model and all background parts (`sceneSphere`); Fit only fits the open model (the background
      parts when nothing is open). Drawn in their files' own coordinates (no offset). Included in snapshots. Background files
@@ -390,5 +390,20 @@ GitHub release `latest` ("Latest build") with `CADscout-<version>-windows.zip`. 
   Now the mesh shader also writes the surface point itself (`fragPos`, location 1) and `pickPoint`'s depth pass stores it in a
   second, RGBA32F picture of `pickFbo_` (draw buffers 0+1 only in that pass); the depth is the fallback. Test build: a flat face
   at Z = 80 read 79.81-79.97 before and exactly 80.00 after at scale 1.25 and 1.5.
+- Parts tree (0.16.0, user request; `src/PartsTree.*`, wired in `MainWindow::setupTree`): panel at the left, opened / closed with
+  the tab at its edge or T (`tree/visible`, `tree/width`). Top: the open file with `Model::nodes` (an only part or a top assembly
+  named like the file has no row of its own). Below: "Background Parts" with groups, parts and the parts inside each file.
+  The widget only reports (`selectionEdited`, `partsVisibility`, `backgroundVisibility`, ...); MainWindow changes the view / settings
+  and gives the state back (`setPartStates`, `setBackground`). Rows are drawn by `drawRow` itself (same look in every Windows
+  style). It takes no keyboard focus, so the arrow keys keep browsing / moving the section plane. Folding is remembered by row
+  name while the program runs.
+  Selection: several parts can be highlighted (`Viewport::setSelection`, `highlight_`; `selected_` only when it is exactly one);
+  background parts and parts inside them too (`RefMesh::lit`, `litParts`). In the view a click reaches a background part only where
+  the open model is not hit (`pickPoint(..., ref)`), a second click on it takes the highlight away; Ctrl + click adds.
+  Groups: `BackgroundPart::group` (a name; same name = same group) and `visible` (own eye) in `background/parts`. A group acts as
+  one for selecting, the eye, opacity, edges and removing, but its parts stay separate files and see-through bodies. Parts inside a
+  background file have no eye of their own (only the whole file). Hidden background parts are left out of
+  `setBackgroundModels` (their graphics card copy is freed) but stay loaded.
+  Checked with the whole window built on Linux with a stand-in file reader (light and dark theme, 20,000 parts: ~30 ms).
 - "Drop a 3D model here" (`hint_`, `MainWindow::updateHint`) only shows on an empty view: not while loading and not while
   background parts are shown.

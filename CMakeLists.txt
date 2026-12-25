@@ -41,6 +41,8 @@ set(CADSCOUT_SOURCES
   src/ModelCache.cpp
   src/ClipboardImage.cpp
   src/ClipboardImage.h
+  src/PartsTree.cpp
+  src/PartsTree.h
   src/InfoPanel.cpp
   src/InfoPanel.h
   src/InfoSection.h

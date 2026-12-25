@@ -15,6 +15,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QInputDialog>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
@@ -32,7 +33,6 @@
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSplitter>
-#include <QTreeWidget>
 #include <QStyleHints>
 #include <QThread>
 #include <QTimer>
@@ -56,6 +56,7 @@
 #include "InfoPanel.h"
 #include "ModelCache.h"
 #include "ModernStyle.h"
+#include "PartsTree.h"
 #include "ViewCube.h"
 #include "Viewport.h"
 #include "WindowsIntegration.h"
@@ -191,26 +192,18 @@ MainWindow::MainWindow() {
     connect(&watcher_, &QFileSystemWatcher::fileChanged, this, [this] { scheduleReload(); });
     setAcceptDrops(true);
 
-    auto splitter = new QSplitter(Qt::Horizontal);
+    auto* splitter = new QSplitter(Qt::Horizontal);
+    splitter_ = splitter;
     splitter->setHandleWidth(1);
     splitter->setChildrenCollapsible(false);
-    tree_ = new QTreeWidget;
-    tree_->setHeaderHidden(true);
-    tree_->setMinimumWidth(180);
-    tree_->setFrameShape(QFrame::NoFrame);
-    tree_->setIndentation(16);
-    tree_->setUniformRowHeights(true);
-    tree_->setStyleSheet(
-        "QTreeWidget{background:palette(window);color:palette(window-text);font-size:13px;outline:0;padding:6px;}"
-        "QTreeWidget::item{height:26px;border-radius:6px;padding-left:2px;}"
-        "QTreeWidget::item:hover{background:palette(midlight);}"
-        "QTreeWidget::item:selected{background:palette(highlight);color:palette(highlighted-text);}");
+    splitter->setStyleSheet("QSplitter::handle{background:palette(mid);}");
+    tree_ = new PartsTree;
+    treeWidth_ = std::clamp(QSettings().value("tree/width", 260).toInt(), 180, 900);
     viewport_ = new Viewport;
     splitter->addWidget(tree_);
     splitter->addWidget(viewport_);
     splitter->setStretchFactor(0, 0);
     splitter->setStretchFactor(1, 1);
-    splitter->setSizes({270, 830});
     auto* central = new QWidget;
     auto* vbox = new QVBoxLayout(central);
     vbox->setContentsMargins(0, 0, 0, 0);
@@ -257,7 +250,7 @@ MainWindow::MainWindow() {
     treeBtn_->setCheckable(true);
     treeBtn_->setChecked(true);
     treeBtn_->setIconSize(QSize(18, 18));
-    treeBtn_->setToolTip(tx("Show/hide assembly tree (T)"));
+    treeBtn_->setToolTip(tx("Show/hide the parts tree (T)"));
     treeBtn_->setCursor(Qt::PointingHandCursor);
     treeBtn_->setFocusPolicy(Qt::NoFocus);
     treeBtn_->setFixedSize(26, 56);
@@ -272,15 +265,8 @@ MainWindow::MainWindow() {
     auto* aboutBtn = makeButton(tx("About"), "info-circle", tx("About CADscout (F1)"));
 
     connect(openBtn_, &QToolButton::clicked, this, &MainWindow::openDialog);
-    connect(treeBtn_, &QToolButton::toggled, this, [this](bool open) {
-        tree_->setVisible(open);
-        refreshIcons();
-    });
-    connect(tree_, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* it) {
-        if (!it) return;
-        const int part = it->data(0, Qt::UserRole).toInt();
-        if (part >= 0) viewport_->selectPart(part);
-    });
+    connect(treeBtn_, &QToolButton::toggled, this, &MainWindow::setTreeOpen);
+    setupTree();
     connect(fitBtn, &QToolButton::clicked, viewport_, &Viewport::fitToView);
     connect(edgesBtn, &QToolButton::toggled, viewport_, &Viewport::setEdgesVisible);
     connect(settingsBtn, &QToolButton::clicked, this, &MainWindow::openSettings);
@@ -309,6 +295,7 @@ MainWindow::MainWindow() {
     addShortcut(Qt::Key_F5, [this] { reloadFile(); });
     addShortcut(QKeySequence::New, [this] { newWindow(); });
     addShortcut(Qt::Key_B, [this] { toggleBackground(); });
+    addShortcut(Qt::Key_T, [this] { treeBtn_->toggle(); });
 
     // View cube in the bottom-left corner: a click on a face, edge or corner turns the view to look from there.
     cube_ = new ViewCube(viewport_);
@@ -318,8 +305,6 @@ MainWindow::MainWindow() {
     connect(viewport_, &Viewport::upAxisChanged, cube_, &ViewCube::setUpAxis);
     viewport_->goHome();
 
-    tree_->hide();
-    treeBtn_->hide();
     fitBtn->hide();
     edgesBtn->hide();
     // Parallel view unless perspective is switched on in Settings > General.
@@ -392,15 +377,8 @@ MainWindow::MainWindow() {
     vbox->addWidget(status_);
     setStatus(tx("Ready"));
     connect(viewport_, &Viewport::partSelected, this, [this](int part) {
-        if (!model_) return;
-        const QString name = part >= 0 ? QString::fromStdString(model_->parts[size_t(part)].name) : QString();
-        QString text = name.isEmpty() ? info_ : name + "  ·  " + info_;
-        if (part >= 0) {  // a clicked part shows its own size, not the size of the whole model
-            const QString size = partSizeText(size_t(part));
-            text = (name.isEmpty() ? QString() : name + "  ·  ") + infoBase_ + (size.isEmpty() ? QString() : "  ·  " + size);
-        }
-        setStatus(text);
-
+        tree_->selectPart(part);
+        showPartStatus(part);
     });
 
     // Click popups for Bambu/Orca files: a plate shows its name and print time, a part its object and filament colour.
@@ -561,6 +539,8 @@ MainWindow::MainWindow() {
         row->setAlignment(b, Qt::AlignVCenter);
     }
     buildWindowControls(row, btnStyle);
+    if (QSettings().value("tree/visible", true).toBool()) setTreeOpen(true);
+    else treeBtn_->setChecked(false);
     layoutOverlays();
 
     // Background parts: their look now, the files once the window is up (a file given on the command line starts first).
@@ -608,6 +588,7 @@ void MainWindow::refreshIcons() {
     updateWindowControls();
     updateBrand();
     if (infoPanel_) infoPanel_->refresh();  // its colours follow the theme
+    tree_->themeChanged();
 }
 
 void MainWindow::updateBrand() {
@@ -628,25 +609,313 @@ void MainWindow::showTree() {
 }
 
 
-
-void MainWindow::buildTree() {
-    QSignalBlocker block(tree_);
-    tree_->clear();
-    partItems_.assign(model_->parts.size(), nullptr);
-    std::vector<QTreeWidgetItem*> items(model_->nodes.size(), nullptr);
-    for (size_t i = 0; i < model_->nodes.size(); ++i) {
-        const Node& n = model_->nodes[i];
-        auto* it = n.parent >= 0 ? new QTreeWidgetItem(items[size_t(n.parent)]) : new QTreeWidgetItem(tree_);
-        it->setText(0, QString::fromStdString(n.name));
-        it->setToolTip(0, QString::fromStdString(n.name));  // long names (plate summaries) are elided in the tree
-        it->setData(0, Qt::UserRole, n.part);
-        items[i] = it;
-        if (n.part >= 0) partItems_[size_t(n.part)] = it;
-    }
-    if (model_->nodes.size() <= 500) tree_->expandAll();
-    else tree_->expandToDepth(0);
+void MainWindow::setTreeOpen(bool open) {
+    if (!open && !tree_->isHidden() && tree_->isVisible()) treeWidth_ = tree_->width();
+    tree_->setVisible(open);
+    if (open) splitter_->setSizes({treeWidth_, std::max(200, splitter_->width() - treeWidth_)});
+    QSettings().setValue("tree/visible", open);
+    refreshIcons();
 }
 
+void MainWindow::setupTree() {
+    connect(tree_, &PartsTree::selectionEdited, this, [this] { applyTreeSelection(true); });
+    connect(tree_, &PartsTree::partsVisibility, this,
+            [this](const std::vector<int>& parts, bool show) { viewport_->setPartsHidden(parts, !show); });
+    connect(viewport_, &Viewport::partStatesChanged, this, [this] { tree_->setPartStates(viewport_->partStates()); });
+    connect(tree_, &PartsTree::backgroundVisibility, this, [this](const QStringList& paths, bool show) {
+        editBackground(paths, [show](BackgroundPart& p) { p.visible = show; });
+        if (show && !viewport_->backgroundVisible()) setBackgroundShown(true);  // all were switched off with B
+    });
+    connect(tree_, &PartsTree::allBackgroundVisibility, this, &MainWindow::setBackgroundShown);
+    connect(tree_, &PartsTree::menuRequested, this, &MainWindow::showTreeMenu);
+    connect(tree_, &PartsTree::addBackgroundRequested, this, &MainWindow::addBackgroundFiles, Qt::QueuedConnection);
+    connect(tree_, &PartsTree::renameGroupRequested, this, &MainWindow::renameGroup, Qt::QueuedConnection);
+    // Clicks on background parts in the view (where the open model is not hit).
+    connect(viewport_, &Viewport::backgroundClicked, this, [this](int index) {
+        const QString path = shownRefs_.value(index);
+        if (tree_->onlyBackgroundSelected(path)) tree_->selectPart(-1);  // a second click takes the highlight away again
+        else tree_->selectBackground(path);
+        applyTreeSelection(true);
+    });
+    connect(viewport_, &Viewport::addClicked, this, [this](int part, int background) {
+        if (part >= 0) tree_->selectPart(part, true);
+        else tree_->selectBackground(shownRefs_.value(background), true);
+        applyTreeSelection(true);
+    });
+    connect(viewport_, &Viewport::backgroundContextRequested, this, [this](int index, const QPoint& pos) {
+        const QString path = shownRefs_.value(index);
+        if (!tree_->picked().background.count(path)) {  // a right click on a selected part keeps the selection
+            tree_->selectBackground(path);
+            applyTreeSelection(true);
+            viewport_->repaint();  // now, before the menu opens and blocks
+        }
+        showTreeMenu(PartsTree::Background, viewport_->mapToGlobal(pos));
+    });
+}
+
+void MainWindow::updateBackgroundTree() {
+    std::vector<PartsTree::BackgroundRow> rows;
+    for (const BackgroundPart& p : loadBackgroundParts()) {
+        const auto it = refModels_.find(p.path);
+        rows.push_back({p.path, p.group, p.visible, refJobs_.count(p.path) > 0, it != refModels_.end() ? it->second : nullptr});
+    }
+    tree_->setBackground(rows, viewport_->backgroundVisible());
+    applyTreeSelection(false);  // the rows were made again: what is still selected stays highlighted
+}
+
+void MainWindow::showPartStatus(int part) {
+    if (!model_ || loading_) return;
+    if (part < 0 || size_t(part) >= model_->parts.size()) {
+        setStatus(info_);
+        return;
+    }
+    // A clicked part shows its own size, not the size of the whole model.
+    const QString name = QString::fromStdString(model_->parts[size_t(part)].name), size = partSizeText(size_t(part));
+    setStatus((name.isEmpty() ? QString() : name + "  ·  ") + infoBase_ + (size.isEmpty() ? QString() : "  ·  " + size));
+}
+
+void MainWindow::applyTreeSelection(bool status) {
+    const PartsTree::Picked picked = tree_->picked();
+    std::vector<Viewport::RefSelection> refs;
+    for (const auto& [path, parts] : picked.background) {
+        const auto it = refModels_.find(path);
+        if (it != refModels_.end()) refs.push_back({it->second, parts});
+    }
+    viewport_->setSelection(picked.parts, refs);
+    if (!status || loading_) return;
+    if (popup_) popup_->hide();
+    const size_t parts = picked.parts.size(), background = picked.background.size();
+    if (background == 0 && parts <= 1) {
+        if (model_) showPartStatus(parts == 1 ? picked.parts[0] : -1);
+        else setStatus(tx("Ready"));
+        return;
+    }
+    QStringList text;
+    if (!tree_->pickedName().isEmpty()) text << tree_->pickedName();
+    if (parts > 0) text << plural((long long)parts, "1 part selected", "%1 parts selected");
+    if (background > 0) text << plural((long long)background, "1 background part selected", "%1 background parts selected");
+    setStatus(text.join("  ·  "));
+}
+
+void MainWindow::showTreeMenu(int kind, const QPoint& globalPos) {
+    if (popup_) popup_->hide();
+    const PartsTree::Picked picked = tree_->picked();
+    const QString name = tree_->pickedName();
+    if (kind == PartsTree::File || kind == PartsTree::Assembly || kind == PartsTree::PartRow) {
+        const int n = int(picked.parts.size());
+        if (n > 0) showModelPartsMenu(picked.parts, !name.isEmpty() ? name : tx("%1 parts").arg(n), globalPos);
+        return;
+    }
+    if (kind == PartsTree::Group || kind == PartsTree::Background || kind == PartsTree::BackgroundSub) {
+        QStringList paths;
+        for (const auto& [path, parts] : picked.background) paths << path;
+        if (paths.isEmpty()) return;
+        // The menu always acts on whole background parts, also when a part inside one was clicked.
+        const QString title = paths.size() > 1 && name.isEmpty() ? tx("%1 background parts").arg(paths.size())
+                              : paths.size() == 1                ? QFileInfo(paths[0]).fileName()
+                                                                 : name;
+        showBackgroundMenu(paths, title, globalPos);
+        return;
+    }
+    // The heading of the background parts, or the empty part of the tree.
+    QMenu menu(this);
+    iconMenu(menu);
+    connect(menu.addAction(menuIcon("plus"), tx("Add Background Parts...")), &QAction::triggered, this,
+            &MainWindow::addBackgroundFiles);
+    if (!backgroundPartPaths().isEmpty()) {
+        const bool on = viewport_->backgroundVisible();
+        connect(menu.addAction(menuIcon(on ? "eye-off" : "eye"), on ? tx("Hide Background Parts") : tx("Show Background Parts")),
+                &QAction::triggered, this, [this, on] { setBackgroundShown(!on); });
+    }
+    menu.addSeparator();
+    connect(menu.addAction(menuIcon("settings"), tx("Settings...")), &QAction::triggered, this, &MainWindow::openSettings);
+    menu.exec(globalPos);
+}
+
+// The first line of a menu: what it acts on.
+static void addMenuTitle(QMenu& menu, const QString& title) {
+    menu.addAction(QFontMetrics(menu.font()).elidedText(title, Qt::ElideMiddle, 260))->setEnabled(false);
+    menu.addSeparator();
+}
+
+void MainWindow::showModelPartsMenu(const std::vector<int>& parts, const QString& title, const QPoint& globalPos) {
+    if (!model_) return;
+    QMenu menu(this);
+    iconMenu(menu);
+    addMenuTitle(menu, title);
+    const auto& states = viewport_->partStates();
+    auto count = [&](int state) {
+        return std::count_if(parts.begin(), parts.end(), [&](int p) { return size_t(p) < states.size() && states[size_t(p)] == state; });
+    };
+    const auto hidden = count(1), glass = count(2), total = std::ptrdiff_t(parts.size());
+    if (hidden < total)
+        connect(menu.addAction(menuIcon("eye-off"), tx("Hide")), &QAction::triggered, this,
+                [this, parts] { viewport_->setPartsHidden(parts, true); });
+    if (hidden > 0)
+        connect(menu.addAction(menuIcon("eye"), tx("Show")), &QAction::triggered, this,
+                [this, parts] { viewport_->setPartsHidden(parts, false); });
+    if (parts.size() < model_->parts.size())
+        connect(menu.addAction(menuIcon("target"), tx("Show Only")), &QAction::triggered, this,
+                [this, parts] { viewport_->showOnlyParts(parts); });
+    if (hidden + glass < total)
+        connect(menu.addAction(menuIcon("layers-intersect"), tx("Make Transparent")), &QAction::triggered, this,
+                [this, parts] { viewport_->setPartsTransparent(parts, true); });
+    if (glass > 0)
+        connect(menu.addAction(menuIcon("cube"), tx("Make Solid")), &QAction::triggered, this,
+                [this, parts] { viewport_->setPartsTransparent(parts, false); });
+    menu.addSeparator();
+    addShowAllActions(menu);
+    menu.exec(globalPos);
+}
+
+void MainWindow::showBackgroundMenu(const QStringList& paths, const QString& title, const QPoint& globalPos) {
+    std::vector<BackgroundPart> chosen;
+    QStringList groups;           // the groups the chosen parts are in ("" = none)
+    std::map<QString, int> size;  // parts per group, chosen or not
+    for (const BackgroundPart& p : loadBackgroundParts()) {
+        ++size[p.group];
+        if (!paths.contains(p.path)) continue;
+        chosen.push_back(p);
+        if (!groups.contains(p.group)) groups << p.group;
+    }
+    if (chosen.empty()) return;
+    const QString group = groups.size() == 1 ? groups[0] : QString();  // all chosen parts are in this group
+    const bool wholeGroup = !group.isEmpty() && size[group] == int(chosen.size());
+    auto all = [&](auto&& test) { return std::all_of(chosen.begin(), chosen.end(), test); };
+
+    QMenu menu(this);
+    iconMenu(menu);
+    addMenuTitle(menu, title);
+    const bool shown = viewport_->backgroundVisible();
+    const bool allHidden = !shown || all([](const BackgroundPart& p) { return !p.visible; });
+    connect(menu.addAction(menuIcon(allHidden ? "eye" : "eye-off"), allHidden ? tx("Show") : tx("Hide")), &QAction::triggered,
+            this, [this, paths, allHidden] {
+                editBackground(paths, [allHidden](BackgroundPart& p) { p.visible = allHidden; });
+                if (allHidden) setBackgroundShown(true);
+            });
+    if (chosen.size() > 1 && !wholeGroup)
+        connect(menu.addAction(menuIcon("folder"), tx("Group")), &QAction::triggered, this,
+                [this, paths] { groupBackground(paths); });
+    if (wholeGroup) {
+        connect(menu.addAction(menuIcon("pencil"), tx("Rename Group...")), &QAction::triggered, this,
+                [this, group] { renameGroup(group); });
+    }
+    if (!group.isEmpty())
+        connect(menu.addAction(menuIcon("folder-open"), wholeGroup ? tx("Ungroup") : tx("Take Out of the Group")),
+                &QAction::triggered, this,
+                [this, paths] { editBackground(paths, [](BackgroundPart& p) { p.group.clear(); }); });
+    menu.addSeparator();
+
+    // Opacity and edges: the same values as in Settings > Background Part.
+    QMenu* opacity = menu.addMenu(menuIcon("layers-intersect"), tx("Opacity"));
+    iconMenu(*opacity);
+    const int sharedOpacity = std::clamp(QSettings().value("background/opacity", 40).toInt(), 5, 100);
+    auto addOpacity = [&](const QString& text, bool own, int percent) {
+        const bool now = all([&](const BackgroundPart& p) { return p.ownOpacity == own && (!own || p.opacity == percent); });
+        connect(opacity->addAction(now ? menuIcon("check") : QIcon(), text), &QAction::triggered, this,
+                [this, paths, own, percent] {
+                    editBackground(paths, [own, percent](BackgroundPart& p) {
+                        p.ownOpacity = own;
+                        if (own) p.opacity = percent;
+                    });
+                });
+    };
+    addOpacity(tx("Shared (%1 %)").arg(sharedOpacity), false, 0);
+    opacity->addSeparator();
+    for (int percent : {100, 80, 60, 40, 20, 10}) addOpacity(QString("%1 %").arg(percent), true, percent);
+    const bool edges = all([](const BackgroundPart& p) { return p.edges; });
+    connect(menu.addAction(edges ? menuIcon("check") : QIcon(), tx("Show Edges")), &QAction::triggered, this,
+            [this, paths, edges] { editBackground(paths, [edges](BackgroundPart& p) { p.edges = !edges; }); });
+    menu.addSeparator();
+    connect(menu.addAction(menuIcon("minus"), tx("Remove from Background Parts")), &QAction::triggered, this, [this, paths] {
+        std::vector<BackgroundPart> parts = loadBackgroundParts();
+        parts.erase(std::remove_if(parts.begin(), parts.end(), [&](const BackgroundPart& p) { return paths.contains(p.path); }),
+                    parts.end());
+        saveBackgroundParts(parts);
+        loadBackgrounds();
+    });
+    menu.exec(globalPos);
+}
+
+void MainWindow::editBackground(const QStringList& paths, const std::function<void(BackgroundPart&)>& change) {
+    std::vector<BackgroundPart> parts = loadBackgroundParts();
+    for (BackgroundPart& p : parts)
+        if (paths.contains(p.path)) change(p);
+    saveBackgroundParts(parts);
+    showBackgrounds();
+}
+
+void MainWindow::setBackgroundShown(bool on) {
+    viewport_->setBackgroundVisible(on);
+    QSettings().setValue("background/visible", on);
+    updateHint();
+    updateBackgroundTree();
+}
+
+void MainWindow::groupBackground(const QStringList& paths) {
+    // Adding parts to a group that is chosen as a whole keeps that group; otherwise a new one with a free name.
+    std::map<QString, int> size, chosen;
+    for (const BackgroundPart& p : loadBackgroundParts()) {
+        ++size[p.group];
+        if (paths.contains(p.path)) ++chosen[p.group];
+    }
+    QString name;
+    for (const auto& [group, n] : chosen)
+        if (name.isEmpty() && !group.isEmpty() && n == size[group]) name = group;
+    for (int i = 1; name.isEmpty(); ++i)
+        if (!size.count(tx("Group %1").arg(i))) name = tx("Group %1").arg(i);
+    editBackground(paths, [&](BackgroundPart& p) { p.group = name; });
+    tree_->selectBackground(paths.value(0));
+    applyTreeSelection(true);
+    flashStatus(tx("%1 background parts grouped as \"%2\". Double-click the group to rename it.").arg(paths.size()).arg(name));
+}
+
+void MainWindow::renameGroup(const QString& group) {
+    QInputDialog dialog(this);
+    dialog.setWindowTitle(tx("Rename Group"));
+    dialog.setLabelText(tx("Name of the group:"));
+    dialog.setTextValue(group);
+    dialog.resize(360, dialog.sizeHint().height());
+    if (dialog.exec() != QDialog::Accepted) return;
+    const QString name = dialog.textValue().trimmed();
+    if (name.isEmpty() || name == group) return;
+    QStringList paths;
+    for (const BackgroundPart& p : loadBackgroundParts()) {
+        if (p.group == group) paths << p.path;
+        if (p.group == name) {  // two groups with one name would become one
+            flashStatus(tx("There is already a group called \"%1\"").arg(name));
+            return;
+        }
+    }
+    editBackground(paths, [&](BackgroundPart& p) { p.group = name; });
+    tree_->selectBackground(paths.value(0));
+    applyTreeSelection(true);
+}
+
+void MainWindow::addBackgroundFiles() {
+    std::vector<BackgroundPart> parts = loadBackgroundParts();
+    const QString last = !parts.empty() ? parts.back().path : currentFile_;
+    const QString dir = last.isEmpty() ? QSettings().value("lastDir").toString() : QFileInfo(last).absolutePath();
+    const QStringList files = QFileDialog::getOpenFileNames(
+        this, tx("Add Background Parts"), dir,
+        tx("3D Models") + " (" + modelFilterPatterns() + ");;" + tx("All Files") + " (*.*)");
+    bool added = false;
+    for (const QString& file : files) {
+        const QString path = QFileInfo(file).absoluteFilePath();
+        if (std::any_of(parts.begin(), parts.end(),
+                        [&](const BackgroundPart& p) { return p.path.compare(path, Qt::CaseInsensitive) == 0; }))
+            continue;
+        BackgroundPart part;
+        part.path = path;
+        parts.push_back(part);
+        added = true;
+    }
+    if (!added) return;
+    saveBackgroundParts(parts);
+    viewport_->setBackgroundVisible(true);
+    QSettings().setValue("background/visible", true);
+    loadBackgrounds();
+}
 void MainWindow::layoutOverlays() {
     const int w = viewport_->width(), h = viewport_->height();
 
@@ -888,7 +1157,7 @@ void MainWindow::openSettings() {
         viewport_->setPerspectiveEnabled(dlg.perspective());
         if (model_ && !loading_) {  // the unit of the size in the status bar may have changed
             updateOverallInfo();
-            viewport_->selectPart(viewport_->selectedPart());  // a selected part shows its own name and size again
+            showPartStatus(viewport_->selectedPart());  // a selected part shows its own name and size again
         }
         const PlateSettings plate = dlg.plateSettings();
         plate.save();
@@ -913,7 +1182,11 @@ void MainWindow::uninstall() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* e) {
-    if (!uninstalling_) QSettings().setValue("window/geometry", saveGeometry());
+    if (!uninstalling_) {
+        QSettings().setValue("window/geometry", saveGeometry());
+        if (!tree_->isHidden()) treeWidth_ = tree_->width();
+        QSettings().setValue("tree/width", treeWidth_);
+    }
     QMainWindow::closeEvent(e);
 }
 
@@ -1081,7 +1354,7 @@ void MainWindow::showPartMenu(int part, const QPoint& pos) {
         const QString name = QString::fromStdString(model_->parts[size_t(part)].name);
         connect(menu.addAction(icon("eye-off"), tx("Hide")), &QAction::triggered, this, [this, part, name] {
             viewport_->setPartHidden(part, true);
-            flashStatus(tx("Hidden: %1. Right-click and choose \"Show All\" to bring it back.").arg(name));
+            flashStatus(tx("Hidden: %1. The eye in the parts tree or \"Show All\" (right-click) brings it back.").arg(name));
         });
         if (model_->parts.size() > 1) {
             connect(menu.addAction(icon("target"), tx("Show Only")), &QAction::triggered, this,
@@ -1098,15 +1371,19 @@ void MainWindow::showPartMenu(int part, const QPoint& pos) {
         }
         menu.addSeparator();
     }
+    addShowAllActions(menu);
+    menu.exec(viewport_->mapToGlobal(pos));
+}
+
+void MainWindow::addShowAllActions(QMenu& menu) {
     const int hidden = viewport_->hiddenCount();
-    QAction* all = menu.addAction(icon("eye"), hidden > 0 ? tx("Show All (%1 hidden)").arg(hidden) : tx("Show All"));
+    QAction* all = menu.addAction(menuIcon("eye"), hidden > 0 ? tx("Show All (%1 hidden)").arg(hidden) : tx("Show All"));
     all->setEnabled(hidden > 0);
     connect(all, &QAction::triggered, this, [this] { viewport_->showAllParts(); });
     const int clear = viewport_->transparentCount();
     if (clear > 0)
-        connect(menu.addAction(icon("cube"), tx("Make All Solid (%1 transparent)").arg(clear)), &QAction::triggered, this,
+        connect(menu.addAction(menuIcon("cube"), tx("Make All Solid (%1 transparent)").arg(clear)), &QAction::triggered, this,
                 [this] { viewport_->makeAllSolid(); });
-    menu.exec(viewport_->mapToGlobal(pos));
 }
 
 void MainWindow::updateLoadCard() {
@@ -1379,6 +1656,7 @@ void MainWindow::onBackgroundLoaded(std::shared_ptr<Model> model, const QString&
     const QString name = QFileInfo(path).fileName();
     if (!model) {
         setStatus(tx("Could not load the background part %1: %2").arg(name, error));
+        updateBackgroundTree();
     } else {
         refModels_[path] = model;
         showBackgrounds();
@@ -1398,12 +1676,15 @@ void MainWindow::onBackgroundLoaded(std::shared_ptr<Model> model, const QString&
 
 void MainWindow::showBackgrounds() {
     std::vector<Viewport::BackgroundShape> shapes;
+    shownRefs_.clear();
     for (const BackgroundPart& p : loadBackgroundParts()) {
         const auto it = refModels_.find(p.path);
-        if (it != refModels_.end())
-            shapes.push_back({it->second, p.ownOpacity ? p.opacity / 100.f : -1.f, p.edges});
+        if (it == refModels_.end() || !p.visible) continue;
+        shapes.push_back({it->second, p.ownOpacity ? p.opacity / 100.f : -1.f, p.edges});
+        shownRefs_ << p.path;
     }
     viewport_->setBackgroundModels(shapes);
+    updateBackgroundTree();
     if (sectionBtn_ && sectionBtn_->isChecked() && !model_) updateSectionRange();
     updateHint();
 }
@@ -1415,13 +1696,11 @@ void MainWindow::updateHint() {
 
 void MainWindow::toggleBackground() {
     if (backgroundPartPaths().isEmpty()) {
-        flashStatus(tx("No background part is set. Add one in Settings > Background Part."));
+        flashStatus(tx("No background part is set. Add one in the parts tree or in Settings > Background Part."));
         return;
     }
     const bool on = !viewport_->backgroundVisible();
-    viewport_->setBackgroundVisible(on);
-    QSettings().setValue("background/visible", on);
-    updateHint();
+    setBackgroundShown(on);
     flashStatus(on ? tx("Background parts shown") : tx("Background parts hidden"));
 }
 
@@ -1800,6 +2079,7 @@ void MainWindow::onLoaded(std::shared_ptr<Model> model, const QString& path, con
         const QFileInfo fi(path);
         if (fi.size() != loadedSize_ || fi.lastModified() != loadedTime_) scheduleReload();
     }
+    tree_->setModel(model, shownName(path), QDir::toNativeSeparators(path));  // before the view, which reports its parts' state
     viewport_->setModel(model, keepView, loadKeepsCamera_);
     if (sectionBtn_ && sectionBtn_->isChecked()) updateSectionRange();  // the plane stays where it is (compare versions)
     if (viewport_->selectedPart() < 0) setStatus(info_);  // a reload keeps the clicked part and its status text

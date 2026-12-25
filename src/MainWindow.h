@@ -5,6 +5,7 @@
 #include <QMainWindow>
 #include <QPointer>
 #include <QTimer>
+#include <functional>
 #include <map>
 #include <memory>
 #include <utility>
@@ -12,6 +13,7 @@
 #include "StepLoader.h"
 
 class InfoPanel;
+struct BackgroundPart;
 class Viewport;
 class ViewCube;
 class QHBoxLayout;
@@ -23,8 +25,8 @@ class QSlider;
 class QDoubleSpinBox;
 class QThread;
 class QToolButton;
-class QTreeWidget;
-class QTreeWidgetItem;
+class PartsTree;
+class QSplitter;
 class QWidget;
 
 class MainWindow : public QMainWindow {
@@ -98,7 +100,23 @@ private:
     void setStatus(const QString& text);  // text of the status bar at the bottom of the window
     void refreshIcons();
     void setBtnIcon(QToolButton* b, const QString& name);
-    void buildTree();
+    // Parts tree at the left: the open file's parts and the background parts, with groups.
+    void setupTree();                                     // connects the tree with the view and the settings
+    void updateBackgroundTree();                          // its lower half, from the list in the settings
+    void applyTreeSelection(bool status);                 // highlights in the view what is selected in the tree
+    void showPartStatus(int part);                        // status bar text for a selected part, -1 = the whole model
+    void setTreeOpen(bool open);
+    void showTreeMenu(int kind, const QPoint& globalPos);
+    void showModelPartsMenu(const std::vector<int>& parts, const QString& title, const QPoint& globalPos);
+    void showBackgroundMenu(const QStringList& paths, const QString& title, const QPoint& globalPos);
+    void addShowAllActions(QMenu& menu);                  // "Show All", "Make All Solid"
+    // Changes the listed background parts in the settings, then the view and the tree.
+    void editBackground(const QStringList& paths, const std::function<void(BackgroundPart&)>& change);
+    void setBackgroundShown(bool on);                     // the shared switch (key B)
+    void groupBackground(const QStringList& paths);
+    void renameGroup(const QString& group);
+    void addBackgroundFiles();
+    QStringList shownRefs_;                               // paths of the background parts in the view, in its order
     // source: the file that was read (for a zip: the unpacked copy); skipped: zip side files that could not be unpacked.
     void onLoaded(std::shared_ptr<Model> model, const QString& path, const QString& error, bool keepView,
                   const QString& source, int skipped, bool fromMemory);
@@ -107,8 +125,9 @@ private:
     std::vector<std::pair<QToolButton*, QString>> iconButtons_;
     bool dark_ = false;
     Viewport* viewport_;
-    QTreeWidget* tree_;
-    std::vector<QTreeWidgetItem*> partItems_;
+    PartsTree* tree_;
+    QSplitter* splitter_ = nullptr;
+    int treeWidth_ = 260;
     std::shared_ptr<Model> model_;
     QWidget* toolbar_;
     QToolButton* openBtn_;

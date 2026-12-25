@@ -33,5 +33,8 @@
     <file alias="folder.svg">icons/folder.svg</file>
     <file alias="cut.svg">icons/cut.svg</file>
     <file alias="adjustments-horizontal.svg">icons/adjustments-horizontal.svg</file>
+    <file alias="file-3d.svg">icons/file-3d.svg</file>
+    <file alias="packages.svg">icons/packages.svg</file>
+    <file alias="stack-2.svg">icons/stack-2.svg</file>
   </qresource>
 </RCC>

@@ -10,9 +10,11 @@ struct BackgroundPart {
     bool ownOpacity = false;  // false: uses the shared opacity of all background parts
     int opacity = 40;         // percent (5..100), used when ownOpacity is set
     bool edges = true;        // draw its edge lines (parts made only of lines always show them)
+    bool visible = true;      // its own eye in the parts tree (the B key switches all of them on top of this)
+    QString group;            // parts with the same group name act as one in the parts tree; empty: in no group
 };
 
-// Saved as the QSettings array background/parts (path, ownOpacity, opacity, edges). Earlier versions kept only the
+// Saved as the QSettings array background/parts (path, ownOpacity, opacity, edges, visible, group). Earlier versions kept only the
 // paths: background/paths (0.5-0.8) or the single background/path (0.4); they are read once and replaced by the array.
 inline std::vector<BackgroundPart> loadBackgroundParts() {
     QSettings s;
@@ -26,6 +28,8 @@ inline std::vector<BackgroundPart> loadBackgroundParts() {
             p.ownOpacity = s.value("ownOpacity", false).toBool();
             p.opacity = std::clamp(s.value("opacity", 40).toInt(), 5, 100);
             p.edges = s.value("edges", true).toBool();
+            p.visible = s.value("visible", true).toBool();
+            p.group = s.value("group").toString();
             if (!p.path.isEmpty()) parts.push_back(p);
         }
         s.endArray();
@@ -51,6 +55,8 @@ inline void saveBackgroundParts(const std::vector<BackgroundPart>& parts) {
         s.setValue("ownOpacity", parts[size_t(i)].ownOpacity);
         s.setValue("opacity", parts[size_t(i)].opacity);
         s.setValue("edges", parts[size_t(i)].edges);
+        s.setValue("visible", parts[size_t(i)].visible);
+        s.setValue("group", parts[size_t(i)].group);
     }
     s.endArray();
     s.remove("background/paths");  // the old forms

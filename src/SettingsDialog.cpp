@@ -461,6 +461,8 @@ void SettingsDialog::buildShortcutItems(int cat) {
     table->addRow(tx("Open in new window"), {"Ctrl", "N"}, tx("Anywhere"), tx("Built-in"), false);
     table->addRow(tx("Cancel loading"), {"Esc"}, tx("While a file loads"), tx("Built-in"), false);
     table->addRow(tx("Hide a part, make it transparent"), {tx("Right Button")}, tx("Click on a part"), tx("Built-in"), false);
+    table->addRow(tx("Show / hide the parts tree"), {"T"}, tx("Anywhere"), tx("Built-in"), false);
+    table->addRow(tx("Select several parts"), {"Ctrl", tx("Click")}, tx("View and parts tree"), tx("Built-in"), false);
     table->addRow(tx("Show / hide background parts"), {"B"}, tx("Background part set"), tx("Built-in"), false);
     table->addRow(tx("Show / hide project information"), {"I"}, tx("3MF project loaded"), tx("Built-in"), false);
     table->addRow(tx("About CADscout"), {"F1"}, tx("Anywhere"), tx("Built-in"), false);
@@ -801,6 +803,15 @@ void SettingsDialog::rebuildBackgroundRows() {
         options->addWidget(value);
         options->addSpacing(12);
         options->addWidget(edges);
+        QStringList notes;  // set in the parts tree at the left of the window
+        if (!part.group.isEmpty()) notes << tx("Group: %1").arg(part.group);
+        if (!part.visible) notes << tx("hidden in the parts tree");
+        if (!notes.isEmpty()) {
+            auto* note = new QLabel(notes.join("  ·  "));
+            note->setEnabled(false);
+            options->addSpacing(12);
+            options->addWidget(note);
+        }
         options->addStretch(1);
         lines->addLayout(options);
         refRows_->addWidget(rowWidget);
